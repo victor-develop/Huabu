@@ -47,6 +47,8 @@ docs/
 
 Connected-device browsing and the bundled ACP proxy are documented in [device-files.md](./architecture/device-files.md).
 
+Attaching a Space chat to a live Claude desktop session is documented in [claude-session-bridge.md](./architecture/claude-session-bridge.md).
+
 | Doc                                                                             | What it covers                                                                                           |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [agent-architecture.md](./architecture/agent-architecture.md)                   | Server-side agent runtime, tools, skills, SSE protocol.                                                  |
