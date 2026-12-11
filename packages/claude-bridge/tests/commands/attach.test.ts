@@ -464,7 +464,9 @@ describe('runAttach', () => {
     expect(server.calls('PUT', '/api/workspace').map((r) => r.body)).toEqual([
       { path: home },
     ]);
-    expect(io.err.join('')).toContain(home);
+    expect(io.err.join('')).toBe(
+      `Huabu had no Home folder; set it to ${home}\n`,
+    );
     expect(JSON.parse(io.out.join('')).url).toContain('/canvas/');
   });
 
@@ -537,7 +539,7 @@ describe('runAttach', () => {
     const server = fakeHuabu();
     expect(await runAttach({ home }, context(server))).toBe(0);
     expect(server.calls('PUT', '/api/workspace')).toEqual([]);
-    expect(io.err.join('')).toContain('--home was ignored');
+    expect(io.err.join('')).toContain('--home was ignored.\n');
   });
 
   it('refuses a relative path, a file, and the filesystem root as Home folder', async () => {

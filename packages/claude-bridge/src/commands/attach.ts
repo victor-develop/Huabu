@@ -489,7 +489,7 @@ export async function runAttach(
     const workspace = await client.getWorkspace();
     if (workspace.configured) {
       if (options.home !== undefined) {
-        err('Huabu already has a Home folder; --home was ignored.');
+        err('Huabu already has a Home folder; --home was ignored.\n');
       }
     } else {
       const choose = `Open ${origin} in a browser and choose one, or run attach again with --home <dir>.`;
@@ -532,7 +532,7 @@ export async function runAttach(
           USER_ACTION,
         );
       }
-      err(`Huabu had no Home folder; set it to ${home}`);
+      err(`Huabu had no Home folder; set it to ${home}\n`);
     }
 
     const spaces = await client.listSpaces();
