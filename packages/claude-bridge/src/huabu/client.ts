@@ -99,6 +99,11 @@ export interface HuabuClient {
   /** True when the server answers `GET /api/workspace`. Never throws. */
   isReachable(): Promise<boolean>;
   getWorkspace(): Promise<HuabuWorkspace>;
+  /**
+   * `PUT /api/workspace`: makes `path` the Home folder. The server only
+   * accepts it from localhost and outside managed mode.
+   */
+  setWorkspacePath(path: string): Promise<HuabuWorkspace>;
   /** `POST /api/acp/connection-credentials` -> token (kept in memory only). */
   getConnectionToken(): Promise<string>;
   getProfileDirectory(): Promise<HuabuProfileDirectory>;
@@ -165,22 +170,41 @@ function parseSpace(value: unknown): HuabuSpace | null {
   return canvasId ? { canvasId, title: str(value.title) } : null;
 }
 
+const SET_WORKSPACE_TIMEOUT_MS = 90_000;
+
+function workspaceOf(data: unknown): HuabuWorkspace {
+  if (!isRecord(data) || typeof data.configured !== 'boolean') {
+    throw new HuabuHttpError('Unexpected Huabu response: no workspace', 502);
+  }
+  const capabilities = isRecord(data.capabilities) ? data.capabilities : {};
+  return {
+    configured: data.configured,
+    workspaceId: str(data.workspaceId),
+    name: str(data.name),
+    canCreateSpaces: capabilities.canCreateSpaces !== false,
+  };
+}
+
 export function createHuabuClient(options: HuabuClientOptions): HuabuClient {
   const origin = options.origin.replace(/\/+$/, '');
   const doFetch: FetchFn = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
 
   async function request(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
-    init: { body?: unknown; headers?: Record<string, string> } = {},
+    init: {
+      body?: unknown;
+      headers?: Record<string, string>;
+      timeoutMs?: number;
+    } = {},
   ): Promise<unknown> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...init.headers,
     };
     let body: string | undefined;
-    if (method === 'POST') {
+    if (method !== 'GET') {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(init.body ?? {});
     }
@@ -191,7 +215,7 @@ export function createHuabuClient(options: HuabuClientOptions): HuabuClient {
         headers,
         body,
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(init.timeoutMs ?? timeoutMs),
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
@@ -267,20 +291,17 @@ export function createHuabuClient(options: HuabuClientOptions): HuabuClient {
     },
 
     async getWorkspace() {
-      const data = await request('GET', '/api/workspace');
-      if (!isRecord(data) || typeof data.configured !== 'boolean') {
-        throw new HuabuHttpError(
-          'Unexpected Huabu response: no workspace',
-          502,
-        );
-      }
-      const capabilities = isRecord(data.capabilities) ? data.capabilities : {};
-      return {
-        configured: data.configured,
-        workspaceId: str(data.workspaceId),
-        name: str(data.name),
-        canCreateSpaces: capabilities.canCreateSpaces !== false,
-      };
+      return workspaceOf(await request('GET', '/api/workspace'));
+    },
+
+    async setWorkspacePath(path) {
+      // The server prepares and migrates the folder before it answers.
+      return workspaceOf(
+        await request('PUT', '/api/workspace', {
+          body: { path },
+          timeoutMs: Math.max(timeoutMs, SET_WORKSPACE_TIMEOUT_MS),
+        }),
+      );
     },
 
     async getConnectionToken() {

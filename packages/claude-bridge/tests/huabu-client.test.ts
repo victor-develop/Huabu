@@ -23,6 +23,16 @@ describe('createHuabuClient', () => {
     expect(await client.isReachable()).toBe(false);
   });
 
+  it('sets the Home folder with PUT /api/workspace', async () => {
+    const server = fakeHuabu({ configured: false });
+    const client = createHuabuClient({ origin: ORIGIN, fetch: server.fetch });
+    expect((await client.setWorkspacePath('/tmp/home')).configured).toBe(true);
+    expect(server.calls('PUT', '/api/workspace')[0]).toMatchObject({
+      body: { path: '/tmp/home' },
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+
   it('reads the workspace state, including an unconfigured one', async () => {
     const server = fakeHuabu({ configured: false });
     const client = createHuabuClient({ origin: ORIGIN, fetch: server.fetch });

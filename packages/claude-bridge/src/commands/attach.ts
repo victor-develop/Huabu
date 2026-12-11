@@ -3,7 +3,8 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, openSync, closeSync } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
+import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises';
+import { basename, isAbsolute, join, parse } from 'node:path';
 
 import {
   currentSessionFromEnv,
@@ -46,6 +47,13 @@ export interface AttachOptions {
   space?: string;
   /** `--origin <url>`; falls back to `HUABU_ORIGIN`, then the default. */
   origin?: string;
+  /**
+   * `--home <dir>`: folder to use as Huabu's Home folder when it has none yet.
+   * Default: the session's cwd when it is empty or already a Home folder,
+   * otherwise a `Huabu` folder inside it. An existing Home folder is never
+   * changed.
+   */
+  home?: string;
   /** `--title <t>`: Space / binding title override. */
   title?: string;
   /**
@@ -396,6 +404,47 @@ async function identifySession(
   };
 }
 
+const DEFAULT_HOME_NAME = 'Huabu';
+const HOME_MARKER = '.workspace.json';
+
+/** `candidate` with symlinks resolved when it is a directory other than the filesystem root. */
+async function usableDirectory(candidate: string): Promise<string | null> {
+  if (!isAbsolute(candidate)) return null;
+  try {
+    const dir = await realpath(candidate);
+    if (!(await stat(dir)).isDirectory()) return null;
+    return dir === parse(dir).root ? null : dir;
+  } catch {
+    return null;
+  }
+}
+
+/** True when Huabu can take `dir` over without touching anything else in it. */
+async function isFreeForHuabu(dir: string): Promise<boolean> {
+  const entries = await readdir(dir);
+  return entries.length === 0 || entries.includes(HOME_MARKER);
+}
+
+/**
+ * The Home folder to give Huabu for a session working in `cwd`. Huabu treats
+ * every folder in its Home folder as a Space and migrates what it finds, so a
+ * directory that holds other things is never handed over as it is: Huabu gets
+ * a `Huabu` folder inside it. Null when no safe folder can be offered.
+ */
+async function defaultHomeFolder(cwd: string): Promise<string | null> {
+  const dir = await usableDirectory(cwd);
+  if (!dir) return null;
+  try {
+    if (await isFreeForHuabu(dir)) return dir;
+    const inside = join(dir, DEFAULT_HOME_NAME);
+    await mkdir(inside, { recursive: true });
+    const home = await usableDirectory(inside);
+    return home && (await isFreeForHuabu(home)) ? home : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Attaches the current (or `--session`) Claude session to a Huabu Space and
  * prints the browser URL. Returns the exit code: 0 ok, 1 error, 2 when the
@@ -438,11 +487,52 @@ export async function runAttach(
     await ensureServer(client, options, context, paths, err, sleep);
 
     const workspace = await client.getWorkspace();
-    if (!workspace.configured) {
-      throw new CommandError(
-        `Huabu has no Home folder yet. Open ${origin} in a browser and choose one, then run attach again.`,
-        USER_ACTION,
-      );
+    if (workspace.configured) {
+      if (options.home !== undefined) {
+        err('Huabu already has a Home folder; --home was ignored.');
+      }
+    } else {
+      const choose = `Open ${origin} in a browser and choose one, or run attach again with --home <dir>.`;
+      if (!LOOPBACK_HOSTS.has(new URL(origin).hostname)) {
+        throw new CommandError(
+          `Huabu has no Home folder yet. ${choose}`,
+          USER_ACTION,
+        );
+      }
+      let home: string | null;
+      if (options.home !== undefined) {
+        home = await usableDirectory(options.home);
+        if (!home) {
+          throw new CommandError(
+            `Cannot use ${options.home} as the Huabu Home folder: it must be an absolute path to an existing directory other than the filesystem root.`,
+          );
+        }
+      } else {
+        home = await defaultHomeFolder(session.cwd);
+        if (!home) {
+          throw new CommandError(
+            `Huabu has no Home folder yet and none could be prepared in ${session.cwd}. ${choose}`,
+            USER_ACTION,
+          );
+        }
+      }
+      let configured = false;
+      let reason = 'the server did not accept it';
+      try {
+        configured = (await client.setWorkspacePath(home)).configured;
+      } catch (error) {
+        reason = (error as Error).message;
+      }
+      if (!configured) {
+        // Only removes the empty `Huabu` folder this run may have created.
+        if (options.home === undefined && basename(home) === DEFAULT_HOME_NAME)
+          await rmdir(home).catch(() => undefined);
+        throw new CommandError(
+          `Huabu has no Home folder yet and ${home} could not be set as one (${reason}). ${choose}`,
+          USER_ACTION,
+        );
+      }
+      err(`Huabu had no Home folder; set it to ${home}`);
     }
 
     const spaces = await client.listSpaces();

@@ -28,8 +28,10 @@ The argument after `/huabu` picks the subcommand. No argument means `claude`.
 Run this with the Bash tool's `timeout` set to `600000` (or in the background): the default 2-minute limit is too short for a first-time build.
 
 - Exit 0: stdout is one JSON object. Tell the user the `url`, then open it with `open "<url>"` (macOS only; elsewhere just print it). If `reused` is true, say this session was already attached and you reopened the same node. If the user says that node no longer exists on the canvas, run the command again with `--new` to create a fresh node in the same Space.
-- Exit 2: the user has to do something first (for example choose a Home folder in Huabu). Relay the printed instruction verbatim and stop. Do not work around it.
+- Exit 2: the user has to do something first (for example sign in, or choose a Home folder when Huabu refused the one offered). Relay the printed instruction verbatim and stop. Do not work around it.
 - Any other exit: show the error. Do not retry in a loop.
+
+When Huabu has no Home folder yet, `attach` sets one and names it on stderr; tell the user which folder it is. It is this session's working directory when that is empty or already a Huabu Home folder, otherwise a `Huabu` folder inside it, so nothing else in the directory is touched. To use another folder, add `--home "<absolute dir>"`. A Home folder that is already set is never changed.
 
 `--start` may build and start the local Huabu server on first use; that can take several minutes. Run it once and wait. If the build is cut off by a timeout, do not loop: tell the user to run `pnpm build:web` in their Huabu checkout, then try again.
 

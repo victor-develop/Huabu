@@ -33,6 +33,10 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
     .option('--session <id>', 'attach another live session by id')
     .option('--space <canvasId>', 'attach to an existing Space')
     .option('--origin <url>', 'Huabu origin (default http://127.0.0.1:3001)')
+    .option(
+      '--home <dir>',
+      "Home folder to give Huabu when it has none (default: the session's cwd)",
+    )
     .option('--title <title>', 'title of the new Space')
     .option('--new', 'create a new Agent Node even when already attached')
     .option('--start', 'start the local Huabu server when it is not running')

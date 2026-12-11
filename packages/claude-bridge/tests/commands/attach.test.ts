@@ -1,7 +1,15 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -449,10 +457,105 @@ describe('runAttach', () => {
     expect(launcher.start).not.toHaveBeenCalled();
   });
 
-  it('exits 2 when no Home folder is configured', async () => {
+  it('gives Huabu the --home folder when it has no Home folder yet', async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), 'hb-home-')));
     const server = fakeHuabu({ configured: false });
-    expect(await runAttach({}, context(server))).toBe(2);
-    expect(io.err.join('')).toContain('Home folder');
+    expect(await runAttach({ home, json: true }, context(server))).toBe(0);
+    expect(server.calls('PUT', '/api/workspace').map((r) => r.body)).toEqual([
+      { path: home },
+    ]);
+    expect(io.err.join('')).toContain(home);
+    expect(JSON.parse(io.out.join('')).url).toContain('/canvas/');
+  });
+
+  const attachFrom = async (cwd: string, server: FakeHuabu) => {
+    sessions.currentSessionFromEnv.mockResolvedValue({ ...live, cwd });
+    return runAttach({}, context(server));
+  };
+  const homePut = (server: FakeHuabu) =>
+    server.calls('PUT', '/api/workspace').map((r) => r.body);
+
+  it('defaults the Home folder to an empty session cwd', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    const server = fakeHuabu({ configured: false });
+    expect(await attachFrom(cwd, server)).toBe(0);
+    expect(homePut(server)).toEqual([{ path: cwd }]);
+  });
+
+  it('reuses a session cwd that already is a Home folder', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    await writeFile(join(cwd, '.workspace.json'), '{}');
+    await mkdir(join(cwd, 'Some Space'));
+    const server = fakeHuabu({ configured: false });
+    expect(await attachFrom(cwd, server)).toBe(0);
+    expect(homePut(server)).toEqual([{ path: cwd }]);
+  });
+
+  it('uses a Huabu folder inside a session cwd that holds other things', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    await mkdir(join(cwd, 'project'));
+    await writeFile(join(cwd, 'project', 'canvas.json'), '{}');
+    const server = fakeHuabu({ configured: false });
+    expect(await attachFrom(cwd, server)).toBe(0);
+    expect(homePut(server)).toEqual([{ path: join(cwd, 'Huabu') }]);
+  });
+
+  it('exits 2 when the session cwd offers no safe Home folder', async () => {
+    const taken = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    await mkdir(join(taken, 'Huabu', 'src'), { recursive: true });
+    for (const cwd of [taken, '/', '/Users/me/project']) {
+      const server = fakeHuabu({ configured: false });
+      expect(await attachFrom(cwd, server)).toBe(2);
+      expect(homePut(server)).toEqual([]);
+    }
+    expect(io.err.join('')).toContain('--home <dir>');
+  });
+
+  it('leaves no Huabu folder behind when the server refuses the default', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    await writeFile(join(cwd, 'notes.txt'), 'x');
+    const server = fakeHuabu({ configured: false, setHomeStatus: 403 });
+    expect(await attachFrom(cwd, server)).toBe(2);
+    expect(homePut(server)).toEqual([{ path: join(cwd, 'Huabu') }]);
+    expect(await readdir(cwd)).toEqual(['notes.txt']);
+  });
+
+  it('does not set a Home folder on a server that is not local', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'hb-home-'));
+    const server = fakeHuabu({ configured: false });
+    expect(
+      await runAttach(
+        { home, origin: 'https://huabu.example.com' },
+        context(server),
+      ),
+    ).toBe(2);
+    expect(homePut(server)).toEqual([]);
+  });
+
+  it('never changes a Home folder that is already set', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'hb-home-'));
+    const server = fakeHuabu();
+    expect(await runAttach({ home }, context(server))).toBe(0);
+    expect(server.calls('PUT', '/api/workspace')).toEqual([]);
+    expect(io.err.join('')).toContain('--home was ignored');
+  });
+
+  it('refuses a relative path, a file, and the filesystem root as Home folder', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hb-home-'));
+    const file = join(dir, 'file.txt');
+    await writeFile(file, 'x');
+    for (const home of ['relative/dir', file, '/']) {
+      const server = fakeHuabu({ configured: false });
+      expect(await runAttach({ home }, context(server))).toBe(1);
+      expect(server.calls('PUT', '/api/workspace')).toEqual([]);
+    }
+  });
+
+  it('exits 2 with the browser instruction when the server refuses the Home folder', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'hb-home-'));
+    const server = fakeHuabu({ configured: false, setHomeStatus: 403 });
+    expect(await runAttach({ home }, context(server))).toBe(2);
+    expect(io.err.join('')).toContain('Open http');
     expect(server.requests.filter((item) => item.method === 'POST')).toEqual(
       [],
     );
