@@ -37,7 +37,8 @@ export function parseExternalAppHref(
   return matchExternalLinkHref(href, allowedSchemes);
 }
 
-const LAUNCH_FRAME_LIFETIME_MS = 2_000;
+// Long enough for the person to answer the browser's "open this application?" prompt.
+const LAUNCH_FRAME_LIFETIME_MS = 60_000;
 
 /**
  * Hands the link to the operating system from a throwaway frame. Navigating
