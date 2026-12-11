@@ -6,7 +6,11 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { validatePathSchema, workspacePathSchema } from '@huabu/shared';
+import {
+  parseExternalLinkSchemes,
+  validatePathSchema,
+  workspacePathSchema,
+} from '@huabu/shared';
 
 import { getRequestWorkspaceChooser } from './identity/request.js';
 import { resetPreprocessDispatcher } from './preprocessing/index.js';
@@ -195,24 +199,29 @@ async function buildWorkspaceState(
     worldCanvasId: configured
       ? await getStructuredStore().spaces().worldId()
       : null,
-    capabilities: personal
-      ? // Each person switches among, and creates, Workspaces of their own
-        // by name, or opens any folder where Workspaces are Disk folders.
-        {
-          canChangeWorkspace: !managed,
-          nativePicker: false,
-          namedWorkspaces: true,
-          folderWorkspaces: !managed && storageServes('workspace-directory'),
-          canCreateSpaces: configured && personal.canCreateSpaces,
-        }
-      : {
-          // Switching Workspaces means picking a folder in this API. A backend
-          // that keeps Workspaces as rows has one already open and no folder to
-          // offer, so the client stops showing a picker it could not honour.
-          canChangeWorkspace: !managed && materializesWorkspaces(),
-          nativePicker:
-            !managed && materializesWorkspaces() && canShowNativePicker(),
-        },
+    capabilities: {
+      externalLinkSchemes: parseExternalLinkSchemes(
+        process.env.HUABU_EXTERNAL_LINK_SCHEMES,
+      ).slice(0, 32),
+      ...(personal
+        ? // Each person switches among, and creates, Workspaces of their own
+          // by name, or opens any folder where Workspaces are Disk folders.
+          {
+            canChangeWorkspace: !managed,
+            nativePicker: false,
+            namedWorkspaces: true,
+            folderWorkspaces: !managed && storageServes('workspace-directory'),
+            canCreateSpaces: configured && personal.canCreateSpaces,
+          }
+        : {
+            // Switching Workspaces means picking a folder in this API. A backend
+            // that keeps Workspaces as rows has one already open and no folder to
+            // offer, so the client stops showing a picker it could not honour.
+            canChangeWorkspace: !managed && materializesWorkspaces(),
+            nativePicker:
+              !managed && materializesWorkspaces() && canShowNativePicker(),
+          }),
+    },
   };
 }
 

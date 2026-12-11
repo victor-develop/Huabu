@@ -12,6 +12,7 @@ import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 import { registerAppNavigate } from '@/utils/appNavigation';
 import { isMac } from '@/utils/platform';
 
@@ -128,6 +129,52 @@ it('locates the linked node from a Chat message without opening a tab', async ()
   click(missing);
   expect(window.open).not.toHaveBeenCalled();
   expect(tabTargets()).toEqual([]);
+});
+
+it('opens a link to another application only for a scheme the Server allows', async () => {
+  const opened = () =>
+    [...document.querySelectorAll('iframe')].map((frame) =>
+      frame.getAttribute('src'),
+    );
+  const capabilities = useWorkspaceStore.getState().capabilities;
+  useWorkspaceStore.setState({
+    capabilities: {
+      canChangeWorkspace: true,
+      nativePicker: false,
+      externalLinkSchemes: ['claude', 'slack'],
+    },
+  });
+  const session =
+    'claude://claude.ai/epitaxy/local_036be4a4-e2bf-42a8-8cbd-814da4890692';
+  try {
+    const [claude, slack, script, other] = await renderLinks(
+      <MilkdownPreview
+        markdown={`[Claude](${session}) [Slack](slack://open) [bad](javascript:alert(1)) [code](vscode://file/tmp/a)`}
+        onLinkClick={() => {}}
+      />,
+      4,
+    );
+
+    // The real href stays empty, so nothing can navigate natively.
+    for (const link of [claude, slack, script, other])
+      expect(link.getAttribute('href')).toBe('');
+    expect(claude.getAttribute('data-external-app-link')).toBe(session);
+    expect(script.hasAttribute('data-external-app-link')).toBe(false);
+
+    expect(click(script).defaultPrevented).toBe(true);
+    expect(click(other).defaultPrevented).toBe(true);
+    expect(click(claude, { button: 1 }).defaultPrevented).toBe(true);
+    expect(click(claude, { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(opened()).toEqual([]);
+
+    expect(click(claude).defaultPrevented).toBe(true);
+    expect(click(slack).defaultPrevented).toBe(true);
+    expect(opened()).toEqual([session, 'slack://open']);
+    expect(window.open).not.toHaveBeenCalled();
+  } finally {
+    document.querySelectorAll('iframe').forEach((frame) => frame.remove());
+    useWorkspaceStore.setState({ capabilities });
+  }
 });
 
 it('leaves a node link inert without a host and still blocks unsafe hrefs', async () => {

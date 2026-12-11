@@ -29,6 +29,7 @@ import {
   readApplicationPreference,
   writeApplicationPreference,
 } from '../utils/desktopStorage';
+import { setExternalLinkSchemes } from '../utils/externalAppLink';
 
 import type { CanvasSummary } from '@huabu/shared';
 
@@ -709,3 +710,11 @@ export function resolveFolderPickerSupported(
   if (bridge?.isRemoteServer) return false;
   return bridge?.dialog ? true : serverCanPick;
 }
+
+const syncExternalLinkSchemes = (state: WorkspaceState): void =>
+  setExternalLinkSchemes(state.capabilities?.externalLinkSchemes ?? []);
+syncExternalLinkSchemes(useWorkspaceStore.getState());
+const unsubscribeExternalLinkSchemes = useWorkspaceStore.subscribe(
+  syncExternalLinkSchemes,
+);
+import.meta.hot?.dispose(unsubscribeExternalLinkSchemes);

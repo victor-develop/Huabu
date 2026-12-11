@@ -140,6 +140,23 @@ describe('workspace Space repository integration', () => {
     }
   });
 
+  it('reports the link schemes the operator allows other applications to open', async () => {
+    const app = await buildApp();
+    const schemes = async () =>
+      (await app.inject({ method: 'GET', url: '/workspace' })).json()
+        .capabilities.externalLinkSchemes;
+    try {
+      expect(await schemes()).toEqual(['claude', 'slack']);
+      vi.stubEnv('HUABU_EXTERNAL_LINK_SCHEMES', 'vscode, javascript,file');
+      expect(await schemes()).toEqual(['vscode']);
+      vi.stubEnv('HUABU_EXTERNAL_LINK_SCHEMES', '');
+      expect(await schemes()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      await app.close();
+    }
+  });
+
   it('does not resolve a Space repository before a Workspace is configured', async () => {
     const app = await buildApp();
     try {
