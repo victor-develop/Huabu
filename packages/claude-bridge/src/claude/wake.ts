@@ -162,7 +162,7 @@ export async function wakeDesktop(
   const sampled = await frontBundleId(exec).catch(() => null);
   // A wake that overlaps another one may sample Claude while it is in front
   // only because of that other wake: go back to where that one is going.
-  const claudeWasFront = sampled === CLAUDE_BUNDLE_ID && !activeTarget;
+  const claudeWasFront = sampled === CLAUDE_BUNDLE_ID && activeWatches === 0;
   let target = sampled === CLAUDE_BUNDLE_ID ? activeTarget : sampled;
   const hideWaking = toast(TOAST_WAKING, WATCH_MS / 1000 + 1);
   const opened = await exec('open', ['-g', url]);
@@ -183,7 +183,8 @@ export async function wakeDesktop(
       const front = await frontBundleId(exec);
       if (front === CLAUDE_BUNDLE_ID) {
         if (!target) break;
-        await exec('open', ['-b', target]);
+        const back = await exec('open', ['-b', target]);
+        if (back.code !== 0) break;
         if (!restored) {
           restored = true;
           deadline = now() + SETTLE_MS;
