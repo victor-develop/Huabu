@@ -44,6 +44,11 @@ function wakeMode(value: string | null | undefined): WakeMode {
   return WAKE_MODES.find((known) => known === mode) ?? 'background';
 }
 
+function spawnEnabled(value: string | null): boolean {
+  const mode = value?.toLowerCase();
+  return mode !== 'off' && mode !== '0' && mode !== 'false';
+}
+
 export function readBridgeEnv(env: NodeJS.ProcessEnv = process.env): BridgeEnv {
   const mode = text(env.HUABU_BRIDGE_PERMISSION_MODE);
   const level = text(env.HUABU_BRIDGE_LOG_LEVEL) as LogLevel | null;
@@ -63,6 +68,7 @@ export function readBridgeEnv(env: NodeJS.ProcessEnv = process.env): BridgeEnv {
     ),
     origin,
     threadId: text(env.HUABU_THREAD_ID),
+    rfsUrl: text(env.HUABU_RFS_URL),
     claudeSession: text(env.HUABU_CLAUDE_SESSION),
     hostSessionId: text(env.CLAUDE_CODE_HOST_SESSION_ID),
     cliSessionId: text(env.CLAUDE_CODE_SESSION_ID),
@@ -75,6 +81,8 @@ export function readBridgeEnv(env: NodeJS.ProcessEnv = process.env): BridgeEnv {
     wake: wakeMode(text(env.HUABU_BRIDGE_WAKE)),
     wakeWaitMs: seconds(env.HUABU_BRIDGE_WAKE_WAIT, 10),
     endSettleMs: seconds(env.HUABU_BRIDGE_END_SETTLE, 10),
+    spawn: spawnEnabled(text(env.HUABU_BRIDGE_SPAWN)),
+    spawnTimeoutMs: seconds(env.HUABU_BRIDGE_SPAWN_TIMEOUT, 120),
     logLevel: level && LOG_LEVELS.includes(level) ? level : 'info',
   };
 }

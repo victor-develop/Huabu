@@ -104,6 +104,27 @@ export function threadFilePath(paths: BridgePaths, threadId: string): string {
   return childPath(paths.threadsDir, `${threadId}.json`);
 }
 
+/**
+ * `threads/<threadId>.lock`, held while the bridge starts a session for the
+ * thread. Not a `.json` file, so the registry never lists it.
+ */
+export function threadLockPath(paths: BridgePaths, threadId: string): string {
+  assertValidThreadId(threadId);
+  return childPath(paths.threadsDir, `${threadId}.lock`);
+}
+
+/**
+ * `threads/<threadId>.detached`, left by `detach`: the thread had a binding
+ * that the user removed, so the bridge must not start a session for it.
+ */
+export function threadDetachedPath(
+  paths: BridgePaths,
+  threadId: string,
+): string {
+  assertValidThreadId(threadId);
+  return childPath(paths.threadsDir, `${threadId}.detached`);
+}
+
 /** `turns/<turnId>.md`; throws unless the id is 8 lowercase hex chars. */
 export function turnFilePath(paths: BridgePaths, turnId: string): string {
   if (!isValidTurnId(turnId)) {
@@ -154,4 +175,16 @@ export function rfsCliPath(from: string = import.meta.url): string {
 /** `scripts/start-web.mjs`, the production web+API server launcher. */
 export function startWebScriptPath(from: string = import.meta.url): string {
   return join(repoRoot(from), 'scripts', 'start-web.mjs');
+}
+
+/** The `/huabu` skill file in this checkout; a spawned session is pointed at it. */
+export function skillFilePath(from: string = import.meta.url): string {
+  return join(
+    repoRoot(from),
+    'integrations',
+    'claude-desktop',
+    'skills',
+    'huabu',
+    'SKILL.md',
+  );
 }

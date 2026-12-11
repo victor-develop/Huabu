@@ -2,7 +2,11 @@
 // Licensed under the MIT license.
 
 import { listLiveSessions } from '../claude/sessions.js';
-import { canvasNodeUrl, createHuabuClient } from '../huabu/client.js';
+import {
+  canvasNodeUrl,
+  canvasUrl,
+  createHuabuClient,
+} from '../huabu/client.js';
 import { listThreads } from '../registry.js';
 import { reportError, resolveContext } from './shared.js';
 
@@ -17,6 +21,8 @@ export interface StatusEntry {
   binding: ThreadBinding;
   /** True when a live process currently backs the bound session. */
   live: boolean;
+  /** True when the bridge started the session itself (New Agent Node). */
+  spawned: boolean;
   url: string;
 }
 
@@ -61,7 +67,11 @@ export async function runStatus(
       bindings: bindings.map((binding) => ({
         binding,
         live: isLive(binding, sessions),
-        url: canvasNodeUrl(binding.origin, binding.canvasId, binding.nodeId),
+        spawned: binding.spawned === true,
+        // The node of a session the bridge started is not known to it.
+        url: binding.nodeId
+          ? canvasNodeUrl(binding.origin, binding.canvasId, binding.nodeId)
+          : canvasUrl(binding.origin, binding.canvasId),
       })),
       servers,
     };
@@ -82,7 +92,7 @@ export async function runStatus(
       const session = entry.binding.hostSessionId ?? entry.binding.cliSessionId;
       out(
         `\n${entry.binding.title}\n` +
-          `  session ${session} (${entry.live ? 'live' : 'not running'})\n` +
+          `  session ${session} (${entry.live ? 'live' : 'not running'}${entry.spawned ? ', started by Huabu' : ''})\n` +
           `  thread  ${entry.binding.threadId}\n` +
           `  url     ${entry.url}\n`,
       );

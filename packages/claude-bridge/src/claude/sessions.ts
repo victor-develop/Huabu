@@ -56,6 +56,7 @@ function parseSessionRecord(value: unknown): LiveSession | null {
     name: asString(record.name),
     status: status === 'idle' || status === 'busy' ? status : 'unknown',
     entrypoint: asString(record.entrypoint),
+    kind: asString(record.kind),
   };
 }
 

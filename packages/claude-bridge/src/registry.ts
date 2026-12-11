@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import {
   bridgePaths,
   isValidThreadId,
+  threadDetachedPath,
   threadFilePath,
   turnFilePath,
 } from './paths.js';
@@ -67,10 +68,11 @@ export function parseThreadBinding(value: unknown): ThreadBinding | null {
     cwd: value.cwd as string,
     title: value.title as string,
     createdAt: value.createdAt as string,
+    ...(value.spawned === true ? { spawned: true as const } : {}),
   };
 }
 
-async function writePrivateFile(
+export async function writePrivateFile(
   target: string,
   content: string,
 ): Promise<void> {
@@ -110,7 +112,10 @@ export async function readThread(
   }
 }
 
-/** Atomically writes the binding (file 0600, dir 0700). */
+/**
+ * Atomically writes the binding (file 0600, dir 0700). A binding supersedes
+ * an earlier `detach` of the thread, so its detached mark is cleared.
+ */
 export async function writeThread(
   binding: ThreadBinding,
   paths: BridgePaths = bridgePaths(),
@@ -123,6 +128,35 @@ export async function writeThread(
     threadFilePath(paths, valid.threadId),
     `${JSON.stringify(valid, null, 2)}\n`,
   );
+  await rm(threadDetachedPath(paths, valid.threadId), { force: true });
+}
+
+/** Records that `detach` removed the binding of `threadId`. */
+export async function markThreadDetached(
+  threadId: string,
+  paths: BridgePaths = bridgePaths(),
+  now: Date = new Date(),
+): Promise<void> {
+  await writePrivateFile(
+    threadDetachedPath(paths, threadId),
+    `${JSON.stringify({ version: 1, threadId, detachedAt: now.toISOString() })}\n`,
+  );
+}
+
+/** True when `detach` removed the thread's binding and nothing re-attached it. */
+export async function isThreadDetached(
+  threadId: string,
+  paths: BridgePaths = bridgePaths(),
+): Promise<boolean> {
+  try {
+    await stat(threadDetachedPath(paths, threadId));
+    return true;
+  } catch (error) {
+    if (isMissing(error)) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** All valid bindings, newest first. Corrupt files are skipped. */

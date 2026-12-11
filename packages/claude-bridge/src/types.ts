@@ -17,6 +17,11 @@ export interface ThreadBinding {
   title: string;
   /** ISO-8601 timestamp. */
   createdAt: string;
+  /**
+   * True when the bridge started the session itself (`claude --bg`) for a
+   * thread nobody attached. Only such sessions are stopped by `detach`.
+   */
+  spawned?: true;
 }
 
 /** A live entry of `~/.claude/sessions/<pid>.json` whose pid is alive. */
@@ -30,6 +35,8 @@ export interface LiveSession {
   name: string | null;
   status: 'idle' | 'busy' | 'unknown';
   entrypoint: string | null;
+  /** `kind` of the registry record (`interactive`, `bg`, ...). */
+  kind?: string | null;
 }
 
 /** Values accepted by `claude --permission-mode`. */
@@ -120,6 +127,11 @@ export interface BridgeEnv {
   origin: string;
   /** `HUABU_THREAD_ID` injected by agentlet into the ACP process. */
   threadId: string | null;
+  /**
+   * `HUABU_RFS_URL` injected by agentlet: names the Huabu origin and the Space
+   * of the thread. The matching token is never read by the bridge.
+   */
+  rfsUrl: string | null;
   /** `HUABU_CLAUDE_SESSION` fallback (`local_...` or a CLI session id). */
   claudeSession: string | null;
   /** `CLAUDE_CODE_HOST_SESSION_ID` (inside a Desktop session's shell). */
@@ -144,6 +156,15 @@ export interface BridgeEnv {
   wakeWaitMs: number;
   /** `HUABU_BRIDGE_END_SETTLE` seconds, default 10. */
   endSettleMs: number;
+  /**
+   * `HUABU_BRIDGE_SPAWN`, default on: start a new Claude session for a thread
+   * that never had a binding, and resume a session the bridge started when
+   * its process is gone. `off`, `0` or `false` turns both off: the bridge then
+   * starts no process other than the relay.
+   */
+  spawn: boolean;
+  /** `HUABU_BRIDGE_SPAWN_TIMEOUT` seconds, default 120. */
+  spawnTimeoutMs: number;
   /** `HUABU_BRIDGE_LOG_LEVEL`, default `info`. */
   logLevel: LogLevel;
 }
