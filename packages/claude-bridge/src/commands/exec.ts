@@ -40,9 +40,7 @@ export interface ExecContext extends CommandContext {
   run?: RunFn;
   /** Environment the child extends; defaults to `process.env`. */
   baseEnv?: NodeJS.ProcessEnv;
-  /** Defaults to `process.execPath`. */
   nodePath?: string;
-  /** Defaults to `<repo>/packages/client-runtime/dist/rfs.js`. */
   rfsCli?: string;
 }
 

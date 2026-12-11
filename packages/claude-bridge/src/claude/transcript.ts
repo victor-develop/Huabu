@@ -85,7 +85,6 @@ export class TranscriptTailer {
     return this.readOffset;
   }
 
-  /** Reads lines appended since the last call. */
   async poll(): Promise<unknown[]> {
     let handle;
     try {

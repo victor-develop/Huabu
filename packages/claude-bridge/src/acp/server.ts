@@ -45,15 +45,11 @@ import type {
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 
 export interface AcpServerOptions {
-  /** Defaults to `process.stdin`. */
   input?: NodeJS.ReadableStream;
   /** Defaults to `process.stdout`. Only newline-delimited JSON-RPC is written. */
   output?: NodeJS.WritableStream;
-  /** Defaults to `readBridgeEnv()`. */
   env?: BridgeEnv;
-  /** Defaults to `bridgePaths(env.home)`. */
   paths?: BridgePaths;
-  /** Defaults to a logger on stderr + `logs/bridge.log`. */
   logger?: Logger;
   sessionDeps?: SessionDeps;
   relayDeps?: RelayDeps;
@@ -139,7 +135,6 @@ function uriOf(value: Json): string {
   return typeof value.uri === 'string' ? value.uri : '';
 }
 
-/** Flattens ACP prompt content blocks into the plain text relayed to Claude. */
 export function flattenPrompt(prompt: unknown): string {
   if (typeof prompt === 'string') return prompt;
   if (!Array.isArray(prompt)) return '';
@@ -664,7 +659,6 @@ export async function runAcpServer(
       return;
     }
     const { id, method } = message;
-    // Responses to requests the bridge never sends are ignored.
     if (typeof method !== 'string') return;
     const params = isObject(message.params) ? message.params : {};
     if (!isRpcId(id)) {

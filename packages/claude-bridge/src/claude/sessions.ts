@@ -14,7 +14,6 @@ import type {
 } from '../types.js';
 
 export interface SessionDeps {
-  /** Defaults to `claudePaths()`. */
   paths?: ClaudePaths;
   /** Defaults to `process.kill(pid, 0)` succeeding (EPERM counts as alive). */
   isPidAlive?: (pid: number) => boolean;

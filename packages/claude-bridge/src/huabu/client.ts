@@ -16,7 +16,6 @@ export type FetchFn = typeof fetch;
 export interface HuabuClientOptions {
   /** Normalized origin, e.g. `http://127.0.0.1:3001`. */
   origin: string;
-  /** Defaults to global `fetch`. */
   fetch?: FetchFn;
   /** Per-request timeout, default 10000. */
   timeoutMs?: number;
@@ -77,7 +76,6 @@ export interface CreateProfileInput {
 export interface CreateAgentNodeInput {
   canvasId: string;
   profileId: string;
-  /** Session cwd. */
   workingDirPath: string;
   /** Connection token; sent as bearer, never logged. */
   token: string;

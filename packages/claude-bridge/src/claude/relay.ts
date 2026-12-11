@@ -12,13 +12,11 @@ import type {
   WakeMode,
 } from '../types.js';
 
-/** Result of one finished child process. */
 export interface SpawnOutcome {
   code: number | null;
   stdout: string;
   stderr: string;
   timedOut: boolean;
-  /** True when `signal` aborted the process. */
   aborted?: boolean;
   /**
    * Set when the process never started (`ENOENT`, `EACCES`, ...): the error
@@ -38,13 +36,11 @@ export type SpawnFn = (
     stdin: string;
     cwd: string;
     timeoutMs: number;
-    /** Aborting kills the process and resolves with `aborted: true`. */
     signal?: AbortSignal;
   },
 ) => Promise<SpawnOutcome>;
 
 export interface RelayDeps {
-  /** Defaults to a `node:child_process.spawn` implementation. */
   spawn?: SpawnFn;
   /**
    * Opens a URL with the OS handler; defaults to macOS `open` (`open -g` when
@@ -58,17 +54,13 @@ export interface RelayDeps {
 export interface RelayRequest {
   /** Text delivered to the target session; already built by `buildTurnNote`. */
   message: string;
-  /** Validated socket path of the live target session. */
   socketPath: string;
   permissionMode: PermissionMode;
-  /** `claude` executable (`BridgeEnv.claudeBin`). */
   claudeBin: string;
-  /** Relay model (`BridgeEnv.relayModel`). */
   model: string;
   timeoutMs: number;
   /** cwd of the relay process; a neutral dir so no project settings load. */
   cwd: string;
-  /** Session name passed to `-n`. Defaults to `huabu relay`. */
   name?: string;
   /** Aborting kills the relay process; the result is then not delivered. */
   signal?: AbortSignal;
@@ -76,11 +68,8 @@ export interface RelayRequest {
 
 export interface TurnNoteInput {
   turnId: string;
-  /** Absolute path of `turns/<turnId>.md`. */
   turnFilePath: string;
-  /** Full flattened user text. */
   text: string;
-  /** Absolute shim path (`BridgePaths.shimPath`). */
   shimPath: string;
   /** True on the first prompt of a thread (Huabu preamble present). */
   firstPrompt: boolean;
@@ -96,7 +85,6 @@ const CONFIRM_INTERVAL_MS = 1000;
 const WAKE_ID_PATTERN = /^local_[0-9a-fA-F-]{8,64}$/;
 const DEFAULT_RELAY_NAME = 'huabu relay';
 
-/** Replaces ASCII `<` and `>` with their fullwidth forms. */
 export function sanitizeRelayText(text: string): string {
   return text.replaceAll('<', '＜').replaceAll('>', '＞');
 }
@@ -104,7 +92,6 @@ export function sanitizeRelayText(text: string): string {
 const USER_REQUEST_PATTERN =
   /<user_request>\n?([\s\S]*?)\n?<\/user_request>\s*$/;
 
-/** The trailing `<user_request>` body of a Huabu-wrapped prompt, if any. */
 export function extractUserRequest(text: string): string | null {
   const match = USER_REQUEST_PATTERN.exec(text);
   return match ? (match[1] ?? '').trim() : null;
@@ -190,12 +177,6 @@ export function buildRelayPrompt(socketPath: string, message: string): string {
   ].join('\n');
 }
 
-/**
- * `-p --model <model> --output-format stream-json --verbose
- * --strict-mcp-config --no-session-persistence -n <name>
- * --settings {"disableAllHooks":true} --permission-mode <mode>
- * --tools SendMessage`.
- */
 export function buildRelayArgs(
   request: Pick<RelayRequest, 'model' | 'permissionMode' | 'name'>,
 ): string[] {
@@ -274,7 +255,6 @@ function blockText(content: unknown): string {
 
 type SendOutcome = 'sent' | 'rejected' | 'unknown' | 'missing';
 
-/** What the SendMessage tool itself reported for one call. */
 function sendOutcome(result: Json | undefined): SendOutcome {
   if (!result) return 'missing';
   if (result.is_error === true) return 'rejected';
@@ -605,11 +585,8 @@ export async function relayOnce(
 export interface RelayWithWakeRequest extends Omit<RelayRequest, 'socketPath'> {
   /** Desktop host id used for the wake link; null disables waking. */
   hostSessionId: string | null;
-  /** Re-resolves the live session; called before each attempt. */
   resolve: () => Promise<LiveSession | null>;
-  /** Wait after opening the wake link (`BridgeEnv.wakeWaitMs`). */
   wakeWaitMs: number;
-  /** `BridgeEnv.wake`; defaults to `background`. */
   wake?: WakeMode;
   /**
    * True when the message already reached the session (its transcript shows
@@ -674,7 +651,6 @@ export async function relayWithWake(
     return { ...result, session };
   };
 
-  /** Settles an attempt that did not report `DELIVERED`. */
   const confirm = async (result: Attempt): Promise<Attempt> => {
     if (result.delivered || !result.session || !confirmDelivered) return result;
     const tries = result.ambiguous ? CONFIRM_ATTEMPTS : 1;

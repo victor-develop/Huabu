@@ -137,7 +137,6 @@ export function packageRoot(from: string = import.meta.url): string {
   }
 }
 
-/** Huabu repository root (`<package>/../..`). */
 export function repoRoot(from: string = import.meta.url): string {
   return resolve(packageRoot(from), '..', '..');
 }
