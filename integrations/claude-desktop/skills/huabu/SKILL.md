@@ -57,7 +57,7 @@ The output lists every attachment on this machine, for all Claude sessions, and 
 "$HB" detach
 ```
 
-Without arguments it removes this session's bindings only. The Agent Node stays on the canvas; tell the user they can delete it there. A detached node stays detached: a message sent to it is answered with "not attached" and does not start a new session. Running `/huabu claude` puts a new node on the canvas; the detached one only works again when a session is attached to its thread.
+Without arguments it removes this session's bindings only. The Agent Node stays on the canvas; tell the user they can delete it there. A detached node stays detached: a message sent to it is answered with "not attached" and does not start a new session. It cannot be attached again: running `/huabu claude` puts a new node on the canvas, and a new Agent Node starts a fresh session.
 
 To clean up a session that a New Agent Node started, detach its thread (the id is in `status`). This also stops that session and removes it from the `claude agents` list (`claude stop` and `claude rm`; Claude Code keeps the conversation). Sessions that were attached with `/huabu` are never stopped:
 

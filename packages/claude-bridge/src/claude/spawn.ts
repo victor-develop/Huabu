@@ -57,8 +57,8 @@ export class SpawnAbortedError extends Error {
 
 /** Answer for a thread whose binding `detach` removed. */
 export const DETACHED_THREAD_MESSAGE =
-  'This thread is not attached to a Claude session: it was detached. ' +
-  'Run /huabu claude inside a Claude session to attach one again, or add a new Agent Node for a fresh session.';
+  'This thread is not attached to a Claude session: it was detached, and a detached node cannot be attached again. ' +
+  'Add a new Agent Node for a fresh session, or run /huabu claude inside a Claude session to put that session on the canvas as a new node.';
 
 const POLL_MS = 500;
 const LAUNCH_TIMEOUT_MS = 60_000;
@@ -716,12 +716,20 @@ export async function ensureSpawnedBinding(
               `${await discardSession(ref(jobId), deps)} Send the message again.`,
           );
         }
-        await record(jobId);
-        const live = await waitFor(
-          () => findByJobId(jobId, sessionDeps),
-          request.timeoutMs,
-          sleep,
-        );
+        let live: LiveSession | null;
+        try {
+          await record(jobId);
+          live = await waitFor(
+            () => findByJobId(jobId, sessionDeps),
+            request.timeoutMs,
+            sleep,
+          );
+        } catch (error) {
+          throw new SpawnError(
+            `A Claude session was started (id ${jobId}) but could not be tracked (${clip((error as Error).message)}), so this node is not bound to it. ` +
+              `${await discardSession(ref(jobId), deps)} Send the message again.`,
+          );
+        }
         if (!live) {
           throw new SpawnError(
             `A Claude session was started (id ${jobId}) but did not register within ${Math.round(request.timeoutMs / 1000)}s, so this node is not bound to it. ` +

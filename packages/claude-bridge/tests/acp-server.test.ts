@@ -1444,7 +1444,7 @@ describe('a thread nobody attached', () => {
   });
 
   describe('a thread that was detached', () => {
-    it('is refused instead of getting a new session, until a session is attached again', async () => {
+    it('is refused instead of getting a new session', async () => {
       await writeThread(binding({ threadId: THREAD }), paths);
       const silentIo = { stdout: () => undefined, stderr: () => undefined };
       expect(
@@ -1475,7 +1475,8 @@ describe('a thread nobody attached', () => {
       expect(launches).toHaveLength(0);
       expect(await readThread(THREAD, paths)).toBeNull();
 
-      // `attach` writes a binding for the thread: it works again.
+      // No command does this today, but a binding written for the thread
+      // clears the mark.
       await bindThread();
       await writeThread(binding({ threadId: THREAD }), paths);
       expect(await isThreadDetached(THREAD, paths)).toBe(false);

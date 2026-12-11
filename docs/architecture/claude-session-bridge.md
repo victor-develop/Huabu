@@ -40,7 +40,7 @@ New Agent Node (no binding) ─ first session/prompt ─> bridge ── `claude 
 
 A server that answers with 401 or 403 (Basic Auth, desktop launch token) counts as running: `attach` exits 2 and never starts a second server on that port.
 
-`status` lists bindings, whether each session is live, whether the bridge started it, and server reachability. `detach` removes bindings and marks their threads detached (`threads/<threadId>.detached`); it never deletes canvas nodes, and it stops only sessions the bridge started (below). A detached thread answers the next message with a not-attached error instead of getting a new session. Writing a binding for the thread again, which is what `attach` does, clears the mark.
+`status` lists bindings, whether each session is live, whether the bridge started it, and server reachability. `detach` removes bindings and marks their threads detached (`threads/<threadId>.detached`); it never deletes canvas nodes, and it stops only sessions the bridge started (below). A detached thread answers the next message with a not-attached error instead of getting a new session. No command attaches a session to a detached thread again: `attach` reuses a session's existing node or adds a new one, so the node stays unusable and a new Agent Node is the way on.
 
 ## Sessions started by the bridge
 
@@ -71,7 +71,7 @@ Which Profile a New Agent Node uses is decided in the browser: the Profile last 
   bin/huabu-claude-bridge          # shim written by `pnpm claude:install` (0755)
   threads/<threadId>.json          # { version, threadId, canvasId, nodeId, origin, hostSessionId, cliSessionId, cwd, title, createdAt, spawned? }
   threads/<threadId>.lock          # held while a session is started or resumed for the thread
-  threads/<threadId>.detached      # left by `detach`: this thread gets no new session until it is attached again
+  threads/<threadId>.detached      # left by `detach`: this thread never gets a session again
   turns/<turnId>.md                # full text of each relayed chat message
   workspace/                       # working directory of the bridge Profile
   logs/bridge.log                  # ACP bridge log
