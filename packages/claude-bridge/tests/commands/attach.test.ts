@@ -467,11 +467,59 @@ describe('runAttach', () => {
     expect(JSON.parse(io.out.join('')).url).toContain('/canvas/');
   });
 
-  it('defaults the Home folder to the session cwd', async () => {
+  const attachFrom = async (cwd: string, server: FakeHuabu) => {
+    sessions.currentSessionFromEnv.mockResolvedValue({ ...live, cwd });
+    return runAttach({}, context(server));
+  };
+  const homePut = (server: FakeHuabu) =>
+    server.calls('PUT', '/api/workspace').map((r) => r.body);
+
+  it('defaults the Home folder to an empty session cwd', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
     const server = fakeHuabu({ configured: false });
-    expect(await runAttach({}, context(server))).toBe(1);
-    expect(io.err.join('')).toContain('/Users/me/project');
-    expect(server.calls('PUT', '/api/workspace')).toEqual([]);
+    expect(await attachFrom(cwd, server)).toBe(0);
+    expect(homePut(server)).toEqual([{ path: cwd }]);
+  });
+
+  it('reuses a session cwd that already is a Home folder', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    await writeFile(join(cwd, '.workspace.json'), '{}');
+    await mkdir(join(cwd, 'Some Space'));
+    const server = fakeHuabu({ configured: false });
+    expect(await attachFrom(cwd, server)).toBe(0);
+    expect(homePut(server)).toEqual([{ path: cwd }]);
+  });
+
+  it('uses a Huabu folder inside a session cwd that holds other things', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    await mkdir(join(cwd, 'project'));
+    await writeFile(join(cwd, 'project', 'canvas.json'), '{}');
+    const server = fakeHuabu({ configured: false });
+    expect(await attachFrom(cwd, server)).toBe(0);
+    expect(homePut(server)).toEqual([{ path: join(cwd, 'Huabu') }]);
+  });
+
+  it('exits 2 when the session cwd offers no safe Home folder', async () => {
+    const taken = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    await mkdir(join(taken, 'Huabu', 'src'), { recursive: true });
+    for (const cwd of [taken, '/', '/Users/me/project']) {
+      const server = fakeHuabu({ configured: false });
+      expect(await attachFrom(cwd, server)).toBe(2);
+      expect(homePut(server)).toEqual([]);
+    }
+    expect(io.err.join('')).toContain('--home <dir>');
+  });
+
+  it('does not set a Home folder on a server that is not local', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'hb-home-'));
+    const server = fakeHuabu({ configured: false });
+    expect(
+      await runAttach(
+        { home, origin: 'https://huabu.example.com' },
+        context(server),
+      ),
+    ).toBe(2);
+    expect(homePut(server)).toEqual([]);
   });
 
   it('never changes a Home folder that is already set', async () => {

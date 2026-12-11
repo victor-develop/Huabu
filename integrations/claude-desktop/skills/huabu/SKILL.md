@@ -31,7 +31,7 @@ Run this with the Bash tool's `timeout` set to `600000` (or in the background): 
 - Exit 2: the user has to do something first (for example sign in, or choose a Home folder when Huabu refused the one offered). Relay the printed instruction verbatim and stop. Do not work around it.
 - Any other exit: show the error. Do not retry in a loop.
 
-When Huabu has no Home folder yet, `attach` gives it this session's working directory and says so on stderr; tell the user which folder that was. Huabu keeps its Spaces as folders inside it. To use another folder, add `--home "<absolute dir>"`. A Home folder that is already set is never changed.
+When Huabu has no Home folder yet, `attach` sets one and names it on stderr; tell the user which folder it is. It is this session's working directory when that is empty or already a Huabu Home folder, otherwise a `Huabu` folder inside it, so nothing else in the directory is touched. To use another folder, add `--home "<absolute dir>"`. A Home folder that is already set is never changed.
 
 `--start` may build and start the local Huabu server on first use; that can take several minutes. Run it once and wait. If the build is cut off by a timeout, do not loop: tell the user to run `pnpm build:web` in their Huabu checkout, then try again.
 
