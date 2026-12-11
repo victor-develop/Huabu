@@ -364,12 +364,15 @@ export function rfsUrl(origin: string, canvasId: string): string {
   return `${origin.replace(/\/+$/, '')}/api/rfs/${encodeURIComponent(canvasId)}`;
 }
 
+export function canvasUrl(origin: string, canvasId: string): string {
+  return `${origin.replace(/\/+$/, '')}/canvas/${encodeURIComponent(canvasId)}`;
+}
+
 /** `<origin>/canvas/<canvasId>?node=<nodeId>`. */
 export function canvasNodeUrl(
   origin: string,
   canvasId: string,
   nodeId: string,
 ): string {
-  const base = `${origin.replace(/\/+$/, '')}/canvas/${encodeURIComponent(canvasId)}`;
-  return `${base}?node=${encodeURIComponent(nodeId)}`;
+  return `${canvasUrl(origin, canvasId)}?node=${encodeURIComponent(nodeId)}`;
 }

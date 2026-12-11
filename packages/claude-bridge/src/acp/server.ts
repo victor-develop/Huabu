@@ -10,6 +10,16 @@ import {
   resolveRelayPermissionMode,
 } from '../claude/sessions.js';
 import {
+  DETACHED_THREAD_MESSAGE,
+  ensureSpawnedBinding,
+  inspectHint,
+  isChatThread,
+  parseRfsUrl,
+  reviveSpawnedSession,
+  SpawnAbortedError,
+  SpawnError,
+} from '../claude/spawn.js';
+import {
   AnchorTimeoutError,
   followTurn,
   toAcpStopReason,
@@ -24,8 +34,10 @@ import {
   ensureBridgeDirs,
   isValidSessionId,
   isValidThreadId,
+  skillFilePath,
 } from '../paths.js';
 import {
+  isThreadDetached,
   newTurnId,
   pruneTurnFiles,
   readThread,
@@ -34,12 +46,14 @@ import {
 
 import type { RelayDeps } from '../claude/relay.js';
 import type { SessionDeps } from '../claude/sessions.js';
+import type { SpawnDeps } from '../claude/spawn.js';
 import type {
   AcpStopReason,
   BridgeEnv,
   BridgePaths,
   LiveSession,
   Logger,
+  ThreadBinding,
   TranscriptEvent,
 } from '../types.js';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
@@ -53,6 +67,9 @@ export interface AcpServerOptions {
   logger?: Logger;
   sessionDeps?: SessionDeps;
   relayDeps?: RelayDeps;
+  spawnDeps?: SpawnDeps;
+  cwd?: string;
+  skillFile?: string;
   /** Transcript poll interval override (tests). */
   pollMs?: number;
   /** Overrides `env.endSettleMs` (tests). */
@@ -76,6 +93,8 @@ const RPC_INVALID_PARAMS = -32602;
 const RPC_BRIDGE_ERROR = -32000;
 
 const PROBE_SESSION_ID = 'claude:unbound';
+/** Stands in for the session id until the first prompt starts the session. */
+const PENDING_SESSION = 'new';
 const NOT_ATTACHED_MESSAGE =
   'This thread is not attached to a Claude session. Run /huabu claude inside the Claude session.';
 /** Present in the reachback preamble Huabu prepends to a thread's first prompt. */
@@ -89,6 +108,34 @@ const HISTORY_REPLAY_PREFIX =
   'The following JSON Lines are the durable conversation turns';
 const TURN_FILE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
+/** `raceAbort` answer: the signal fired before the work finished. */
+const ABORTED = Symbol('aborted');
+
+/**
+ * Resolves with `work`, or with `ABORTED` as soon as `signal` fires. The work
+ * itself is not interrupted; the caller decides what becomes of it.
+ */
+function raceAbort<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+): Promise<T | typeof ABORTED> {
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => resolve(ABORTED);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error as Error);
+      },
+    );
+  });
+}
+
 type Json = Record<string, unknown>;
 type RpcId = string | number;
 
@@ -97,6 +144,16 @@ interface Target {
   cliSessionId: string;
   /** Thread of the binding; null for the `HUABU_CLAUDE_SESSION` fallback. */
   threadId: string | null;
+  spawned?: ThreadBinding;
+}
+
+function targetOf(binding: ThreadBinding): Target {
+  return {
+    hostSessionId: binding.hostSessionId,
+    cliSessionId: binding.cliSessionId,
+    threadId: binding.threadId,
+    ...(binding.spawned ? { spawned: binding } : {}),
+  };
 }
 
 /**
@@ -211,6 +268,11 @@ export async function runAcpServer(
     });
   const sessionDeps = options.sessionDeps ?? {};
   const relayDeps = options.relayDeps ?? {};
+  const spawnDeps = options.spawnDeps ?? {};
+  // `session/new|load|resume` carry the working directory Huabu chose for the
+  // node; it equals this process's cwd unless the client says otherwise.
+  let clientCwd = options.cwd ?? process.cwd();
+  let spawning: Promise<ThreadBinding> | null = null;
 
   const active = new Map<string, ActivePrompt>();
   const pending = new Set<Promise<void>>();
@@ -245,19 +307,17 @@ export async function runAcpServer(
   // and calling `session/new`; that must succeed. Prompts still need a binding.
   const isProbe = !env.threadId && !env.claudeSession;
 
-  async function resolveTarget(): Promise<Target> {
+  /**
+   * The session this process serves, or null for a thread that has none yet
+   * and gets one started on its first prompt (`startSession`).
+   */
+  async function resolveTarget(): Promise<Target | null> {
     if (env.threadId) {
       if (!isValidThreadId(env.threadId)) {
         throw new RpcError(RPC_BRIDGE_ERROR, 'HUABU_THREAD_ID is not valid.');
       }
       const binding = await readThread(env.threadId, paths);
-      if (binding) {
-        return {
-          hostSessionId: binding.hostSessionId,
-          cliSessionId: binding.cliSessionId,
-          threadId: binding.threadId,
-        };
-      }
+      if (binding) return targetOf(binding);
     }
     const fallback = env.claudeSession;
     if (fallback && isValidSessionId(fallback)) {
@@ -271,7 +331,156 @@ export async function runAcpServer(
       }
       return { hostSessionId: null, cliSessionId: fallback, threadId: null };
     }
+    if (env.threadId && isChatThread(env.threadId)) {
+      // A thread the user detached stays detached: only a thread that never
+      // had a binding gets a session started for it.
+      if (await isThreadDetached(env.threadId, paths)) {
+        throw new RpcError(RPC_BRIDGE_ERROR, DETACHED_THREAD_MESSAGE);
+      }
+      if (env.spawn) return null;
+    }
     throw new RpcError(RPC_BRIDGE_ERROR, NOT_ATTACHED_MESSAGE);
+  }
+
+  function boundSessionId(target: Target | null): string {
+    return target
+      ? sessionIdOf(target)
+      : `${SESSION_PREFIX}${PENDING_SESSION}:${env.threadId ?? ''}`;
+  }
+
+  function rememberCwd(params: Json): void {
+    if (typeof params.cwd === 'string' && params.cwd) clientCwd = params.cwd;
+  }
+
+  type PromptState = { sentText: boolean; sentThought: boolean };
+
+  function thought(sessionId: string, state: PromptState, text: string): void {
+    notify(
+      sessionId,
+      textUpdate(
+        'agent_thought_chunk',
+        state.sentThought ? `\n\n${text}` : text,
+      ),
+    );
+    state.sentThought = true;
+  }
+
+  /** Starts the session of an unbound thread; concurrent prompts share one start. */
+  async function startSession(
+    sessionId: string,
+    state: PromptState,
+    signal: AbortSignal,
+  ): Promise<Target> {
+    const threadId = env.threadId ?? '';
+    const space = parseRfsUrl(env.rfsUrl);
+    spawning ??= ensureSpawnedBinding(
+      {
+        threadId,
+        origin: space?.origin ?? env.origin,
+        canvasId: space?.canvasId ?? '',
+        fallbackCwd: clientCwd,
+        claudeBin: env.claudeBin,
+        shimPath: paths.shimPath,
+        skillFile: options.skillFile ?? skillFilePath(),
+        timeoutMs: env.spawnTimeoutMs,
+        paths,
+        signal,
+        onStart: (source) => {
+          logger.info('starting a Claude session', {
+            threadId,
+            cwd: source.cwd,
+            mirroredThreadId: source.mirroredThreadId,
+          });
+          thought(
+            sessionId,
+            state,
+            'Starting a new Claude session for this Agent Node. The first message takes a little longer.',
+          );
+        },
+      },
+      spawnDeps,
+      sessionDeps,
+    )
+      .then((result) => {
+        logger.info('thread bound to a started session', {
+          threadId,
+          cliSessionId: result.binding.cliSessionId,
+          started: result.started,
+        });
+        return result.binding;
+      })
+      .finally(() => {
+        spawning = null;
+      });
+    return targetOf(await spawning);
+  }
+
+  /** A session the bridge started may have been stopped while idle; bring it back. */
+  async function reviveIfStopped(
+    target: Target,
+    sessionId: string,
+    state: PromptState,
+    signal: AbortSignal,
+  ): Promise<Target> {
+    if (!target.spawned || (await resolveLive(target))) return target;
+    if (!env.spawn) {
+      throw new RpcError(
+        RPC_BRIDGE_ERROR,
+        'The Claude session Huabu started for this node is not running, and HUABU_BRIDGE_SPAWN is off, so the bridge does not resume it. ' +
+          `Resume it yourself with \`claude --bg --resume ${target.cliSessionId}\` in ${target.spawned.cwd}, or turn HUABU_BRIDGE_SPAWN back on, then send the message again.`,
+      );
+    }
+    const revived = await reviveSpawnedSession(
+      {
+        binding: target.spawned,
+        claudeBin: env.claudeBin,
+        timeoutMs: env.spawnTimeoutMs,
+        paths,
+        signal,
+        onResume: () => {
+          logger.info('resuming a stopped session', {
+            threadId: target.threadId,
+            cliSessionId: target.cliSessionId,
+          });
+          thought(
+            sessionId,
+            state,
+            'Resuming the Claude session of this Agent Node. This message takes a little longer.',
+          );
+        },
+      },
+      spawnDeps,
+      sessionDeps,
+    );
+    if (revived.cliSessionId !== target.cliSessionId) {
+      logger.warn('the session was resumed under another id', {
+        threadId: target.threadId,
+        from: target.cliSessionId,
+        to: revived.cliSessionId,
+      });
+    }
+    return targetOf(revived);
+  }
+
+  /**
+   * Lets a start or resume that outlived its cancelled prompt run to its end,
+   * so a session that was already launched still gets bound or stopped.
+   */
+  function finishInBackground(work: Promise<unknown>): void {
+    const task = work
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          if (error instanceof SpawnAbortedError) return;
+          logger.warn('session start failed after its prompt was cancelled', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        },
+      )
+      .finally(() => {
+        pending.delete(task);
+      });
+    pending.add(task);
   }
 
   async function resolveLive(target: Target): Promise<LiveSession | null> {
@@ -288,7 +497,7 @@ export async function runAcpServer(
   function emitEvent(
     sessionId: string,
     event: TranscriptEvent,
-    state: { sentText: boolean; sentThought: boolean },
+    state: PromptState,
   ): void {
     switch (event.type) {
       case 'text':
@@ -350,7 +559,34 @@ export async function runAcpServer(
         'The prompt has no text to relay.',
       );
     }
-    const target = await resolveTarget();
+    const state: PromptState = { sentText: false, sentThought: false };
+    const notSent =
+      '_Cancelled before the message was sent, so nothing reached the Claude session. A session Huabu started for this node stays bound to it._';
+    let target: Target;
+    try {
+      const bound = await resolveTarget();
+      const work = bound
+        ? reviveIfStopped(bound, sessionId, state, abort.signal)
+        : startSession(sessionId, state, abort.signal);
+      // Starting or resuming can take minutes; a cancel must not wait for it.
+      const outcome = await raceAbort(work, abort.signal);
+      if (outcome === ABORTED) {
+        finishInBackground(work);
+        return cancelled(sessionId, false, notSent);
+      }
+      target = outcome;
+    } catch (error) {
+      if (error instanceof SpawnAbortedError) {
+        return cancelled(sessionId, false, notSent);
+      }
+      if (error instanceof SpawnError) {
+        throw new RpcError(RPC_BRIDGE_ERROR, error.message);
+      }
+      throw error;
+    }
+    if (abort.signal.aborted) return cancelled(sessionId, false, notSent);
+    // Where the user can look at the session: a started one has no window.
+    const look = target.spawned ? inspectHint(target.cliSessionId) : null;
     await ensureBridgeDirs(paths);
     const turnFile = await writeTurnText(turnId, text, paths);
     void pruneTurnFiles(TURN_FILE_MAX_AGE_MS, paths).catch(() => undefined);
@@ -378,6 +614,9 @@ export async function runAcpServer(
           text,
           shimPath: paths.shimPath,
           firstPrompt: text.includes(PREAMBLE_MARKER),
+          ...(target.spawned && target.threadId
+            ? { spawnedThreadId: target.threadId }
+            : {}),
         }),
         hostSessionId: target.hostSessionId,
         resolve: async () => {
@@ -418,7 +657,10 @@ export async function runAcpServer(
         false,
         relay.delivered
           ? undefined
-          : '_Cancelled while the message was being delivered. If it still reached the Claude session, the session will act on it; check Claude Desktop._',
+          : look
+            ? `_Cancelled while the message was being delivered. If it still reached the Claude session, the session will act on it. ${look}._`
+            : '_Cancelled while the message was being delivered. If it still reached the Claude session, the session will act on it; check Claude Desktop._',
+        look,
       );
     }
     if (!relay.delivered || !relay.session) {
@@ -426,9 +668,13 @@ export async function runAcpServer(
         RPC_BRIDGE_ERROR,
         relay.session
           ? relay.ambiguous
-            ? `Delivery to the Claude session could not be confirmed (${relay.detail}). Check Claude Desktop before sending the message again; it may still arrive.`
+            ? look
+              ? `Delivery to the Claude session could not be confirmed (${relay.detail}); it may still arrive. ${look} before sending the message again.`
+              : `Delivery to the Claude session could not be confirmed (${relay.detail}). Check Claude Desktop before sending the message again; it may still arrive.`
             : `Could not deliver the message to the Claude session: ${relay.detail}`
-          : 'The attached Claude session is not running. Open it in Claude Desktop, then send the message again.',
+          : target.spawned
+            ? 'The Claude session of this node is not running. Send the message again to resume it.'
+            : 'The attached Claude session is not running. Open it in Claude Desktop, then send the message again.',
       );
     }
     if (!transcriptPath) {
@@ -445,7 +691,6 @@ export async function runAcpServer(
       );
     }
 
-    const state = { sentText: false, sentThought: false };
     let anchored = false;
     try {
       for await (const event of followTurn({
@@ -478,7 +723,7 @@ export async function runAcpServer(
               sessionId,
               textUpdate(
                 'agent_message_chunk',
-                `${state.sentText ? '\n\n' : ''}_The turn was interrupted in Claude Desktop._`,
+                `${state.sentText ? '\n\n' : ''}${look ? '_The turn was interrupted._' : '_The turn was interrupted in Claude Desktop._'}`,
               ),
             );
           }
@@ -491,32 +736,42 @@ export async function runAcpServer(
         throw new RpcError(
           RPC_BRIDGE_ERROR,
           `The message was sent, but the Claude session did not pick it up within ${Math.round(env.anchorTimeoutMs / 1000)}s and is not busy with another turn. ` +
-            `It is most likely held for approval in Claude Desktop because the relay permission mode (${permissionMode}) does not match the session's mode. ` +
-            'Approve it there, or set HUABU_BRIDGE_PERMISSION_MODE to the mode of the session.',
+            (look
+              ? `It is most likely held for approval because the relay permission mode (${permissionMode}) does not match the session's mode. ` +
+                `${look} to approve it there, or set HUABU_BRIDGE_PERMISSION_MODE to the mode of the session.`
+              : `It is most likely held for approval in Claude Desktop because the relay permission mode (${permissionMode}) does not match the session's mode. ` +
+                'Approve it there, or set HUABU_BRIDGE_PERMISSION_MODE to the mode of the session.'),
         );
       }
       if (error instanceof TurnTimeoutError) {
+        const where = look ? `. ${look}` : '; check Claude Desktop';
         notify(
           sessionId,
           textUpdate(
             'agent_message_chunk',
             anchored
-              ? `${state.sentText ? '\n\n' : ''}_Stopped waiting after ${Math.round(env.turnTimeoutMs / 1000)}s. The Claude session may still be working; check Claude Desktop._`
-              : `_Stopped waiting after ${Math.round(env.turnTimeoutMs / 1000)}s. The message is delivered, but the Claude session is still busy with another turn and has not picked it up; check Claude Desktop._`,
+              ? `${state.sentText ? '\n\n' : ''}_Stopped waiting after ${Math.round(env.turnTimeoutMs / 1000)}s. The Claude session may still be working${where}._`
+              : `_Stopped waiting after ${Math.round(env.turnTimeoutMs / 1000)}s. The message is delivered, but the Claude session is still busy with another turn and has not picked it up${where}._`,
           ),
         );
         return { stopReason: 'end_turn' };
       }
       throw error;
     }
-    return cancelled(sessionId, state.sentText);
+    return cancelled(sessionId, state.sentText, undefined, look);
   }
 
   function cancelled(
     sessionId: string,
     sentText = false,
-    note = '_Stopped following this turn. The Claude Desktop session cannot be interrupted from here and may still be working._',
+    given?: string,
+    look: string | null = null,
   ): { stopReason: AcpStopReason } {
+    const note =
+      given ??
+      (look
+        ? `_Stopped following this turn. The Claude session cannot be interrupted from here and may still be working. ${look}._`
+        : '_Stopped following this turn. The Claude Desktop session cannot be interrupted from here and may still be working._');
     notify(
       sessionId,
       textUpdate('agent_message_chunk', `${sentText ? '\n\n' : ''}${note}`),
@@ -605,7 +860,10 @@ export async function runAcpServer(
           respond(id, { sessionId: PROBE_SESSION_ID });
           return;
         }
-        const sessionId = sessionIdOf(await resolveTarget());
+        rememberCwd(params);
+        // An unbound thread gets its session on the first prompt, not here: a
+        // node that is never used must not start one.
+        const sessionId = boundSessionId(await resolveTarget());
         logger.info('session bound', { method, sessionId });
         respond(id, { sessionId });
         return;
@@ -618,9 +876,10 @@ export async function runAcpServer(
         }
         // Rebinding is idempotent and never replays history: the target is
         // looked up again from the registry on every prompt.
+        rememberCwd(params);
         logger.info('session bound', {
           method,
-          sessionId: sessionIdOf(await resolveTarget()),
+          sessionId: boundSessionId(await resolveTarget()),
         });
         respond(id, {});
         return;
@@ -690,6 +949,7 @@ export async function runAcpServer(
   });
   await chain;
   for (const prompt of active.values()) prompt.abort.abort();
-  await Promise.allSettled([...pending]);
+  // A cancelled prompt may hand a running session start over to `pending`.
+  while (pending.size > 0) await Promise.allSettled([...pending]);
   logger.info('acp server stopped');
 }

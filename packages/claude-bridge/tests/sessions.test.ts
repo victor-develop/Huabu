@@ -67,6 +67,7 @@ describe('listLiveSessions', () => {
         name: 'Session',
         status: 'idle',
         entrypoint: 'claude-desktop',
+        kind: 'interactive',
       },
     ]);
   });

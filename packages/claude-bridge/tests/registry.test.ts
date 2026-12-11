@@ -16,7 +16,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { binding, tempBridgeHome } from './helpers.js';
 import {
   findThreadsBySession,
+  isThreadDetached,
   listThreads,
+  markThreadDetached,
   newTurnId,
   parseThreadBinding,
   pruneTurnFiles,
@@ -90,6 +92,44 @@ describe('thread registry', () => {
     ).toBeNull();
     expect(parseThreadBinding({ ...binding(), extra: 'x' })).toEqual(binding());
     expect(parseThreadBinding(null)).toBeNull();
+  });
+
+  it('keeps the spawned mark only when it is exactly true', async () => {
+    const spawned = binding({ hostSessionId: null, spawned: true });
+    await writeThread(spawned, paths);
+    expect(await readThread('thread-1', paths)).toEqual(spawned);
+    // Files written before the mark existed, and odd values, read as attached.
+    expect(parseThreadBinding(binding())).not.toHaveProperty('spawned');
+    expect(
+      parseThreadBinding({ ...binding(), spawned: 'yes' }),
+    ).not.toHaveProperty('spawned');
+    await writeFile(join(paths.threadsDir, 'thread-1.lock'), '{}');
+    expect((await listThreads(paths)).map((item) => item.threadId)).toEqual([
+      'thread-1',
+    ]);
+  });
+
+  it('keeps a detached mark until a binding is written for the thread again', async () => {
+    expect(await isThreadDetached('thread-1', paths)).toBe(false);
+    await markThreadDetached('thread-1', paths);
+    await markThreadDetached('thread-2', paths);
+    expect(await isThreadDetached('thread-1', paths)).toBe(true);
+    const marker = join(paths.threadsDir, 'thread-1.detached');
+    expect((await stat(marker)).mode & 0o777).toBe(0o600);
+    expect((await stat(paths.threadsDir)).mode & 0o777).toBe(0o700);
+    // Not a binding: the registry does not list it.
+    expect(await listThreads(paths)).toEqual([]);
+    expect(await readThread('thread-1', paths)).toBeNull();
+
+    await writeThread(binding(), paths);
+    expect(await isThreadDetached('thread-1', paths)).toBe(false);
+    expect(await isThreadDetached('thread-2', paths)).toBe(true);
+    await expect(markThreadDetached('../x', paths)).rejects.toThrow(
+      'Invalid Huabu thread id',
+    );
+    await expect(isThreadDetached('a/b', paths)).rejects.toThrow(
+      'Invalid Huabu thread id',
+    );
   });
 
   it('lists newest first and skips unrelated files', async () => {

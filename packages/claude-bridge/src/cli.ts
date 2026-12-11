@@ -14,7 +14,7 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
   const program = new Command()
     .name('huabu-claude-bridge')
     .description(
-      'Attach a Huabu Space chat to an existing live Claude session on this machine',
+      'Connect Huabu Space chats to Claude sessions on this machine: attach a live session, or let a new Agent Node start one',
     )
     .exitOverride()
     .enablePositionalOptions();
@@ -48,7 +48,9 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
 
   program
     .command('status')
-    .description('List attached threads and whether their sessions are live')
+    .description(
+      'List bound threads, whether their sessions are live, and which Huabu started',
+    )
     .option('--json', 'print JSON')
     .action(async (options) => {
       const { runStatus } = await import('./commands/status.js');
@@ -57,7 +59,9 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
 
   program
     .command('detach')
-    .description('Remove bindings (canvas nodes are kept)')
+    .description(
+      'Remove bindings (canvas nodes are kept); stops sessions Huabu started',
+    )
     .option('--thread <id>', 'remove one binding')
     .option('--session <id>', 'remove every binding of a session')
     .option('--all', 'remove every binding')

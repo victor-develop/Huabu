@@ -96,6 +96,7 @@ describe('readBridgeEnv', () => {
       claudeDir: join(homedir(), '.claude'),
       origin: 'http://127.0.0.1:3001',
       threadId: null,
+      rfsUrl: null,
       claudeSession: null,
       hostSessionId: null,
       cliSessionId: null,
@@ -108,8 +109,23 @@ describe('readBridgeEnv', () => {
       turnTimeoutMs: 3_600_000,
       wake: 'background',
       wakeWaitMs: 10_000,
+      spawn: true,
+      spawnTimeoutMs: 120_000,
       logLevel: 'info',
     });
+  });
+
+  it('turns session spawning off only on an explicit off value', () => {
+    for (const value of ['off', 'OFF', '0', 'false']) {
+      expect(readBridgeEnv({ HUABU_BRIDGE_SPAWN: value }).spawn).toBe(false);
+    }
+    for (const value of ['on', '1', 'true', 'anything', ' ']) {
+      expect(readBridgeEnv({ HUABU_BRIDGE_SPAWN: value }).spawn).toBe(true);
+    }
+    expect(
+      readBridgeEnv({ HUABU_RFS_URL: ' http://127.0.0.1:3001/api/rfs/c1 ' })
+        .rfsUrl,
+    ).toBe('http://127.0.0.1:3001/api/rfs/c1');
   });
 
   it('reads overrides and ignores invalid values', () => {
