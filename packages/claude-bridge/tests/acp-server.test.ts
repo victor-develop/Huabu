@@ -89,7 +89,6 @@ function start(
     openUrl?: (url: string) => Promise<void>;
     launch?: SpawnFn;
     cwd?: string;
-    /** `sleep` of the session start/resume code; defaults to no wait. */
     spawnSleep?: () => Promise<void>;
   } = {},
 ): Harness {
@@ -856,7 +855,6 @@ describe('a thread nobody attached', () => {
   const lastText = (acp: Harness) =>
     (updates(acp).at(-1) as { content: { text: string } }).content.text;
 
-  /** Relay stub: the session answers every relayed note with `reply`. */
   function answering(reply: string, notes: string[] = []): SpawnFn {
     return async (_command, _args, options) => {
       notes.push(noteOf(options.stdin));

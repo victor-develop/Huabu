@@ -33,9 +33,7 @@ export interface SpawnDeps {
   launch?: SpawnFn;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
-  /** Liveness of the process that holds a thread lock. */
   isPidAlive?: (pid: number) => boolean;
-  /** Environment the launcher extends; defaults to `process.env`. */
   baseEnv?: NodeJS.ProcessEnv;
 }
 
@@ -47,7 +45,6 @@ export class SpawnError extends Error {
   }
 }
 
-/** The caller's signal fired before a session was started or resumed. */
 export class SpawnAbortedError extends Error {
   constructor() {
     super('Cancelled before a Claude session was started.');
@@ -169,7 +166,6 @@ export function parseRfsUrl(
 export interface OpeningPromptInput {
   threadId: string;
   shimPath: string;
-  /** Absolute path of the `/huabu` skill file. */
   skillFile: string;
 }
 
@@ -243,7 +239,6 @@ async function usableDirectory(candidate: string): Promise<string | null> {
 
 export interface SpawnSource {
   cwd: string;
-  /** Thread whose working directory was inherited, if any. */
   mirroredThreadId: string | null;
 }
 
@@ -365,11 +360,9 @@ interface LaunchRequest {
 
 interface Launched {
   jobId: string;
-  /** The launcher printed the job id but did not exit in time. */
   timedOut: boolean;
 }
 
-/** Runs the `claude --bg ...` launcher and returns the job id it reports. */
 async function launchBackground(
   request: LaunchRequest,
   deps: SpawnDeps,
@@ -592,7 +585,6 @@ async function withThreadLock<T>(
 
 export interface EnsureSpawnedRequest {
   threadId: string;
-  /** Huabu origin of the thread's Space. */
   origin: string;
   /** Space of the thread; empty when Huabu did not name one. */
   canvasId: string;
@@ -781,7 +773,6 @@ export async function reviveSpawnedSession(
     claudeBin: string;
     timeoutMs: number;
     paths: BridgePaths;
-    /** See `EnsureSpawnedRequest.signal`. */
     signal?: AbortSignal;
     /** Called once, right before the session is actually resumed. */
     onResume?: () => void;

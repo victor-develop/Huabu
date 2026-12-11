@@ -68,9 +68,7 @@ export interface AcpServerOptions {
   sessionDeps?: SessionDeps;
   relayDeps?: RelayDeps;
   spawnDeps?: SpawnDeps;
-  /** Working directory of this process; defaults to `process.cwd()`. */
   cwd?: string;
-  /** `/huabu` skill file a started session is pointed at. */
   skillFile?: string;
   /** Transcript poll interval override (tests). */
   pollMs?: number;
@@ -146,7 +144,6 @@ interface Target {
   cliSessionId: string;
   /** Thread of the binding; null for the `HUABU_CLAUDE_SESSION` fallback. */
   threadId: string | null;
-  /** Set when the bridge started the session itself. */
   spawned?: ThreadBinding;
 }
 
@@ -427,7 +424,6 @@ export async function runAcpServer(
   ): Promise<Target> {
     if (!target.spawned || (await resolveLive(target))) return target;
     if (!env.spawn) {
-      // With spawning off the bridge starts no Claude process but the relay.
       throw new RpcError(
         RPC_BRIDGE_ERROR,
         'The Claude session Huabu started for this node is not running, and HUABU_BRIDGE_SPAWN is off, so the bridge does not resume it. ' +

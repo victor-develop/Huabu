@@ -364,7 +364,6 @@ export function rfsUrl(origin: string, canvasId: string): string {
   return `${origin.replace(/\/+$/, '')}/api/rfs/${encodeURIComponent(canvasId)}`;
 }
 
-/** `<origin>/canvas/<canvasId>`. */
 export function canvasUrl(origin: string, canvasId: string): string {
   return `${origin.replace(/\/+$/, '')}/canvas/${encodeURIComponent(canvasId)}`;
 }

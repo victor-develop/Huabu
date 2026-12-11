@@ -39,10 +39,8 @@ export interface DetachOptions {
   json?: boolean;
 }
 
-/** `--json` output of `detach`. */
 export interface DetachResult {
   removed: string[];
-  /** CLI session ids of bridge-started sessions that were stopped. */
   stopped: string[];
 }
 

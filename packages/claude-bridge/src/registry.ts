@@ -131,7 +131,6 @@ export async function writeThread(
   await rm(threadDetachedPath(paths, valid.threadId), { force: true });
 }
 
-/** Records that `detach` removed the binding of `threadId`. */
 export async function markThreadDetached(
   threadId: string,
   paths: BridgePaths = bridgePaths(),

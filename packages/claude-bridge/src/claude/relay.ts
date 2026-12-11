@@ -38,7 +38,6 @@ export type SpawnFn = (
     cwd: string;
     timeoutMs: number;
     signal?: AbortSignal;
-    /** Environment of the process; defaults to the bridge's own. */
     env?: NodeJS.ProcessEnv;
   },
 ) => Promise<SpawnOutcome>;
