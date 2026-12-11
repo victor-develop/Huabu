@@ -1,14 +1,21 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { tempBridgeHome } from './helpers.js';
-import { readBridgeEnv } from '../src/env.js';
+import { readBridgeEnv, readSettingsFile, SETTINGS_FILE } from '../src/env.js';
 import {
   bridgePaths,
   claudePaths,
@@ -110,8 +117,88 @@ describe('readBridgeEnv', () => {
       wake: 'background',
       wakeWaitMs: 10_000,
       spawn: true,
+      spawnPermissionMode: null,
       spawnTimeoutMs: 120_000,
       logLevel: 'info',
+    });
+  });
+
+  it('takes the permission mode of started sessions only from a known value', () => {
+    const mode = (value: string) =>
+      readBridgeEnv({ HUABU_BRIDGE_SPAWN_PERMISSION_MODE: value })
+        .spawnPermissionMode;
+    expect(mode('bypassPermissions')).toBe('bypassPermissions');
+    expect(mode(' auto ')).toBe('auto');
+    expect(mode('--dangerously-skip-permissions')).toBeNull();
+    expect(mode('')).toBeNull();
+  });
+
+  describe('settings file', () => {
+    let home: string;
+    const write = async (content: string, mode = 0o600) => {
+      home = await mkdtemp(join(tmpdir(), 'hb-settings-'));
+      const file = join(home, SETTINGS_FILE);
+      await writeFile(file, content);
+      await chmod(file, mode);
+    };
+
+    it('reads HUABU_BRIDGE_* string values from a private file', async () => {
+      await write(
+        JSON.stringify({
+          HUABU_BRIDGE_SPAWN_PERMISSION_MODE: 'bypassPermissions',
+          HUABU_BRIDGE_WAKE: 'off',
+          HUABU_THREAD_ID: 'thread-x',
+          PATH: '/evil',
+          HUABU_BRIDGE_SPAWN: false,
+          HUABU_BRIDGE_CLAUDE: '/tmp/other-claude',
+        }),
+      );
+      expect(readSettingsFile(home)).toEqual({
+        HUABU_BRIDGE_SPAWN_PERMISSION_MODE: 'bypassPermissions',
+        HUABU_BRIDGE_WAKE: 'off',
+      });
+    });
+
+    it('ignores a file that others can write, a missing file, and bad JSON', async () => {
+      await write('{"HUABU_BRIDGE_WAKE":"off"}', 0o664);
+      expect(readSettingsFile(home)).toEqual({});
+      await write('{"HUABU_BRIDGE_WAKE":"off"}', 0o602);
+      expect(readSettingsFile(home)).toEqual({});
+      await write('not json');
+      expect(readSettingsFile(home)).toEqual({});
+      await write('["HUABU_BRIDGE_WAKE"]');
+      expect(readSettingsFile(home)).toEqual({});
+      expect(readSettingsFile(join(home, 'missing'))).toEqual({});
+    });
+
+    it('is used by the running bridge, under the process environment', async () => {
+      await write(
+        JSON.stringify({
+          HUABU_BRIDGE_SPAWN_PERMISSION_MODE: 'bypassPermissions',
+          HUABU_BRIDGE_WAKE: 'off',
+        }),
+      );
+      vi.stubEnv('HUABU_CLAUDE_BRIDGE_HOME', home);
+      vi.stubEnv('HUABU_BRIDGE_WAKE', 'foreground');
+      try {
+        const env = readBridgeEnv();
+        expect(env.spawnPermissionMode).toBe('bypassPermissions');
+        expect(env.wake).toBe('foreground');
+        expect(readBridgeEnv({}).spawnPermissionMode).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it('ignores a symlink and a directory in place of the file', async () => {
+      await write('{"HUABU_BRIDGE_WAKE":"off"}');
+      const real = join(home, SETTINGS_FILE);
+      const linked = await mkdtemp(join(tmpdir(), 'hb-settings-'));
+      await symlink(real, join(linked, SETTINGS_FILE));
+      expect(readSettingsFile(linked)).toEqual({});
+      const asDir = await mkdtemp(join(tmpdir(), 'hb-settings-'));
+      await mkdir(join(asDir, SETTINGS_FILE));
+      expect(readSettingsFile(asDir)).toEqual({});
     });
   });
 

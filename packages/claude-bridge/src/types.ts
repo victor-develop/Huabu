@@ -163,6 +163,11 @@ export interface BridgeEnv {
    * starts no process other than the relay.
    */
   spawn: boolean;
+  /**
+   * `HUABU_BRIDGE_SPAWN_PERMISSION_MODE`: permission mode a session the bridge
+   * starts is given. Null (the default) leaves it to the CLI's own default.
+   */
+  spawnPermissionMode: PermissionMode | null;
   /** `HUABU_BRIDGE_SPAWN_TIMEOUT` seconds, default 120. */
   spawnTimeoutMs: number;
   /** `HUABU_BRIDGE_LOG_LEVEL`, default `info`. */

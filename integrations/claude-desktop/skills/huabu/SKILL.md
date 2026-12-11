@@ -71,11 +71,12 @@ When the user adds an Agent Node in the browser and it uses the `Claude Desktop 
 
 - **Which profile a new node uses.** Huabu picks the Agent Profile the user chose last in that browser, and otherwise the first one in its list. There is no server setting for it, so `attach` cannot change it. Tell the user to pick `Claude Desktop session` once in the agent picker of a node; later New Agent Nodes in that browser then use it.
 - **Where it works.** In the working directory of the session most recently bound in the same Space (for example this one after `/huabu claude`); in a Space with no bound session, in the node's working directory. Claude Code must already trust that directory; if not, the chat box says to run `claude` there once.
-- **Its permission mode.** Always Claude Code's own default for the user. It never takes over the mode of this or any other session, so a node does not run without permission prompts just because this session does.
+- **Its permission mode.** Claude Code's own default for the user, unless the user set one in the bridge settings (below). It never takes over the mode of this or any other session, so a node does not run without permission prompts just because this session does.
 - **It is not shown in the Claude desktop app.** `claude agents` lists it and `claude attach <id>` opens it in a terminal; the id is the first 8 characters of the session id in `status`. Messages in the chat box about such a session name these commands.
 - **Nobody answers its permission prompts.** A prompt it raises is not shown in Huabu, and the browser turn stays open until someone answers it through `claude attach <id>` or the turn times out.
 - **Deleting the node does not stop the session.** Claude Code stops an idle background session by itself after a while, and the bridge resumes it when the next message arrives. To end it for good, use `detach --thread` as above; the node then answers "not attached", and a fresh session needs a new Agent Node.
 - `HUABU_BRIDGE_SPAWN=off` in the environment of the Huabu server turns this off: an unattached node then answers that it is not attached, and a session Huabu started earlier is not resumed once Claude Code has stopped it.
+- A started session uses Claude Code's default permission mode. The user can choose another one for sessions started from now on by putting `{"HUABU_BRIDGE_SPAWN_PERMISSION_MODE": "<mode>"}` in `~/.huabu/claude-bridge/settings.json` (file mode 600). That is the user's own choice to make: do not create or change this file for them unless they ask for exactly that.
 
 ## While attached
 

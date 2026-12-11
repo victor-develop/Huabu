@@ -43,7 +43,29 @@ describe('parseRfsUrl', () => {
 });
 
 describe('session start arguments', () => {
-  it('never carries a permission mode or any other option', () => {
+  it('carries a permission mode only when the bridge settings name a known one', () => {
+    expect(
+      buildStartArgs({
+        name: 'n',
+        prompt: 'p',
+        permissionMode: 'bypassPermissions',
+      }),
+    ).toEqual([
+      '--bg',
+      '-n',
+      'n',
+      '--permission-mode',
+      'bypassPermissions',
+      'p',
+    ]);
+    for (const permissionMode of [null, undefined, '--resume' as never]) {
+      expect(
+        buildStartArgs({ name: 'n', prompt: 'p', permissionMode }),
+      ).toEqual(['--bg', '-n', 'n', 'p']);
+    }
+  });
+
+  it('carries no permission mode by default, and resume never carries one', () => {
     expect(buildStartArgs({ name: 'n', prompt: 'p' })).toEqual([
       '--bg',
       '-n',

@@ -873,6 +873,34 @@ describe('a thread nobody attached', () => {
     prompt: [{ type: 'text', text }],
   });
 
+  it('starts the session in the permission mode the bridge settings name, and in none by default', async () => {
+    for (const [setting, expected] of [
+      ['bypassPermissions', ['--permission-mode', 'bypassPermissions']],
+      ['not-a-mode', []],
+    ] as const) {
+      await rm(paths.threadsDir, { recursive: true, force: true });
+      const launches: Launch[] = [];
+      const acp = start(
+        {
+          HUABU_THREAD_ID: THREAD,
+          HUABU_RFS_URL: RFS,
+          HUABU_BRIDGE_SPAWN_PERMISSION_MODE: setting,
+        },
+        answering('ok'),
+        { launch: launcher(launches), cwd: workdir },
+      );
+      await acp.request('session/prompt', prompt('hi'));
+      await acp.close();
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.args.slice(0, 3)).toEqual([
+        '--bg',
+        '-n',
+        `Huabu node ${THREAD.slice(0, 24)}`,
+      ]);
+      expect(launches[0]?.args.slice(3, -1)).toEqual(expected);
+    }
+  });
+
   it('starts a session on the first prompt, binds the thread and relays', async () => {
     const launches: Launch[] = [];
     const notes: string[] = [];
