@@ -71,6 +71,7 @@ beforeEach(() => {
     error: null,
     profiles: [profile],
     selectableProfileIds: [profile.id],
+    defaultConversationProfileId: null,
     connectedDevices: [],
     agentDefaults: null,
     defaultsError: null,
@@ -234,6 +235,73 @@ describe('browser-local recent conversation Agent', () => {
     });
     await expect(loadDefaultAgentBinding()).resolves.toMatchObject({
       kind: 'external',
+      profileId: profile.id,
+    });
+  });
+
+  it('uses the Server default when this browser remembers no choice', async () => {
+    listProfiles.mockResolvedValueOnce({
+      ...snapshot,
+      profiles: [
+        profile,
+        { ...profile, id: 'configured', alias: 'Configured' },
+      ],
+      selectableProfileIds: [profile.id, 'configured'],
+      defaultConversationProfileId: 'configured',
+    });
+    await expect(loadDefaultAgentBinding()).resolves.toEqual({
+      kind: 'external',
+      profileId: 'configured',
+      alias: 'Configured',
+    });
+  });
+
+  it('keeps the remembered choice over the Server default', async () => {
+    await rememberConversationAgentBinding({
+      kind: 'external',
+      profileId: profile.id,
+      alias: profile.alias,
+    });
+    listProfiles.mockResolvedValueOnce({
+      ...snapshot,
+      profiles: [
+        profile,
+        { ...profile, id: 'configured', alias: 'Configured' },
+      ],
+      selectableProfileIds: [profile.id, 'configured'],
+      defaultConversationProfileId: 'configured',
+    });
+    await expect(loadDefaultAgentBinding()).resolves.toMatchObject({
+      profileId: profile.id,
+    });
+  });
+
+  it('uses the Server default when the remembered choice is no longer selectable', async () => {
+    await rememberConversationAgentBinding({
+      kind: 'external',
+      profileId: 'stale-profile',
+      alias: 'Stale',
+    });
+    listProfiles.mockResolvedValueOnce({
+      ...snapshot,
+      profiles: [
+        profile,
+        { ...profile, id: 'configured', alias: 'Configured' },
+      ],
+      selectableProfileIds: [profile.id, 'configured'],
+      defaultConversationProfileId: 'configured',
+    });
+    await expect(loadDefaultAgentBinding()).resolves.toMatchObject({
+      profileId: 'configured',
+    });
+  });
+
+  it('ignores a Server default that is not selectable', async () => {
+    listProfiles.mockResolvedValueOnce({
+      ...snapshot,
+      defaultConversationProfileId: 'gone',
+    });
+    await expect(loadDefaultAgentBinding()).resolves.toMatchObject({
       profileId: profile.id,
     });
   });

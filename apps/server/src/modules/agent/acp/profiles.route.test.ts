@@ -155,6 +155,34 @@ describe('ordinary Profile catalog routes', () => {
     expect(mocks.registry.createProfile).not.toHaveBeenCalled();
   });
 
+  it('reports the configured default conversation Agent only while it is selectable', async () => {
+    mocks.offlineIds.add('offline');
+    mocks.registry.listProfiles.mockReturnValue([
+      commandProfile,
+      {
+        ...commandProfile,
+        id: 'offline-profile',
+        alias: 'Offline agent',
+        agentletId: 'offline',
+      },
+    ]);
+    const server = await setup();
+    const read = async () =>
+      acpProfilesListResponseSchema.parse(
+        (await server.inject('/api/acp/profiles')).json(),
+      ).defaultConversationProfileId;
+    try {
+      vi.stubEnv('HUABU_DEFAULT_CONVERSATION_AGENT', '');
+      expect(await read()).toBeNull();
+      vi.stubEnv('HUABU_DEFAULT_CONVERSATION_AGENT', commandProfile.alias);
+      expect(await read()).toBe('command-1');
+      vi.stubEnv('HUABU_DEFAULT_CONVERSATION_AGENT', 'Offline agent');
+      expect(await read()).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('projects offline metadata and persisted names without making their Profiles selectable', async () => {
     mocks.offlineIds.add('offline');
     mocks.registry.listProfiles.mockReturnValue([

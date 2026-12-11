@@ -630,6 +630,13 @@ export type AgentletDevice = z.infer<typeof agentletDeviceSchema>;
 export const acpProfilesListResponseSchema = z.object({
   profiles: z.array(agentProfileSchema),
   selectableProfileIds: z.array(z.string().min(1)),
+  /**
+   * The operator's choice (`HUABU_DEFAULT_CONVERSATION_AGENT`) for a new
+   * conversation in a browser that remembers no choice of its own. Always one
+   * of {@link selectableProfileIds}; `null` when unset or not selectable now,
+   * and absent on older servers.
+   */
+  defaultConversationProfileId: z.string().min(1).nullable().optional(),
   connectedDevices: z.array(connectedAgentletDeviceSchema),
   /** Display metadata only; presence never implies a live connection. */
   knownDevices: z.array(agentletDeviceSchema).optional(),

@@ -40,6 +40,10 @@ import {
   renameAgentletDeviceBodySchema,
 } from '@huabu/shared';
 
+import {
+  DEFAULT_CONVERSATION_AGENT_ENV,
+  resolveDefaultConversationProfileId,
+} from './default-conversation-agent.js';
 import { getDeviceNames, renameDevice } from './device-names.js';
 import {
   hasDiscoverySource,
@@ -327,15 +331,20 @@ const acpProfilesRoutes: FastifyPluginAsync = async (app) => {
         if (recordedAccess.canUse(agentletId) && !knownDevices.has(agentletId))
           knownDevices.set(agentletId, { agentletId, displayName });
       }
+      const visibleProfiles = profiles.filter(
+        (profile) => profile.visible !== false,
+      );
+      const selectableProfileIds = visibleProfiles
+        .filter((profile) => resolveConnectedAgentletId(profile.agentletId))
+        .map((profile) => profile.id);
       return {
-        profiles: profiles.filter((profile) => profile.visible !== false),
-        selectableProfileIds: profiles
-          .filter(
-            (profile) =>
-              profile.visible !== false &&
-              resolveConnectedAgentletId(profile.agentletId),
-          )
-          .map((profile) => profile.id),
+        profiles: visibleProfiles,
+        selectableProfileIds,
+        defaultConversationProfileId: resolveDefaultConversationProfileId(
+          process.env[DEFAULT_CONVERSATION_AGENT_ENV],
+          visibleProfiles,
+          (profileId) => selectableProfileIds.includes(profileId),
+        ),
         connectedDevices,
         knownDevices: [...knownDevices.values()],
         folderPickerAgentletId,
