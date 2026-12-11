@@ -1,7 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { homedir } from 'node:os';
+import { readFileSync, statSync } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { PERMISSION_MODES, WAKE_MODES } from './types.js';
@@ -49,7 +50,56 @@ function spawnEnabled(value: string | null): boolean {
   return mode !== 'off' && mode !== '0' && mode !== 'false';
 }
 
-export function readBridgeEnv(env: NodeJS.ProcessEnv = process.env): BridgeEnv {
+export const SETTINGS_FILE = 'settings.json';
+
+/**
+ * `HUABU_BRIDGE_*` values from `<bridge home>/settings.json`. Huabu starts the
+ * bridge with an environment the user does not control, so this file is how a
+ * setting reaches it. Because a setting can widen what a started session may
+ * do, the file only counts when it belongs to this user and nobody else can
+ * write it; anything else is ignored.
+ */
+export function readSettingsFile(home: string): Record<string, string> {
+  const file = join(home, SETTINGS_FILE);
+  try {
+    const info = statSync(file);
+    if (
+      !info.isFile() ||
+      info.uid !== userInfo().uid ||
+      (info.mode & 0o022) !== 0
+    )
+      return {};
+    const data: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (typeof data !== 'object' || data === null || Array.isArray(data))
+      return {};
+    const settings: Record<string, string> = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (/^HUABU_BRIDGE_[A-Z_]+$/.test(key) && typeof value === 'string')
+        settings[key] = value;
+    }
+    return settings;
+  } catch {
+    return {};
+  }
+}
+
+function bridgeHome(env: NodeJS.ProcessEnv): string {
+  return resolve(
+    text(env.HUABU_CLAUDE_BRIDGE_HOME) ??
+      join(homedir(), '.huabu', 'claude-bridge'),
+  );
+}
+
+/**
+ * Settings of the running bridge: the process environment over the settings
+ * file. An explicit `env` is taken as it is, without the file.
+ */
+export function readBridgeEnv(explicit?: NodeJS.ProcessEnv): BridgeEnv {
+  const env = explicit ?? {
+    ...readSettingsFile(bridgeHome(process.env)),
+    ...process.env,
+  };
+  const spawnMode = text(env.HUABU_BRIDGE_SPAWN_PERMISSION_MODE);
   const mode = text(env.HUABU_BRIDGE_PERMISSION_MODE);
   const level = text(env.HUABU_BRIDGE_LOG_LEVEL) as LogLevel | null;
   let origin = DEFAULT_ORIGIN;
@@ -59,10 +109,7 @@ export function readBridgeEnv(env: NodeJS.ProcessEnv = process.env): BridgeEnv {
     origin = DEFAULT_ORIGIN;
   }
   return {
-    home: resolve(
-      text(env.HUABU_CLAUDE_BRIDGE_HOME) ??
-        join(homedir(), '.huabu', 'claude-bridge'),
-    ),
+    home: bridgeHome(env),
     claudeDir: resolve(
       text(env.CLAUDE_CONFIG_DIR) ?? join(homedir(), '.claude'),
     ),
@@ -82,6 +129,7 @@ export function readBridgeEnv(env: NodeJS.ProcessEnv = process.env): BridgeEnv {
     wakeWaitMs: seconds(env.HUABU_BRIDGE_WAKE_WAIT, 10),
     endSettleMs: seconds(env.HUABU_BRIDGE_END_SETTLE, 10),
     spawn: spawnEnabled(text(env.HUABU_BRIDGE_SPAWN)),
+    spawnPermissionMode: isPermissionMode(spawnMode) ? spawnMode : null,
     spawnTimeoutMs: seconds(env.HUABU_BRIDGE_SPAWN_TIMEOUT, 120),
     logLevel: level && LOG_LEVELS.includes(level) ? level : 'info',
   };

@@ -383,6 +383,7 @@ export async function runAcpServer(
         shimPath: paths.shimPath,
         skillFile: options.skillFile ?? skillFilePath(),
         timeoutMs: env.spawnTimeoutMs,
+        permissionMode: env.spawnPermissionMode,
         paths,
         signal,
         onStart: (source) => {

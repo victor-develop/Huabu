@@ -26,7 +26,14 @@ import {
 
 import type { SpawnFn, SpawnOutcome } from './relay.js';
 import type { SessionDeps } from './sessions.js';
-import type { BridgePaths, LiveSession, ThreadBinding } from '../types.js';
+import { PERMISSION_MODES } from '../types.js';
+
+import type {
+  BridgePaths,
+  LiveSession,
+  PermissionMode,
+  ThreadBinding,
+} from '../types.js';
 
 export interface SpawnDeps {
   /** Runs the Claude CLI launcher; defaults to `spawnProcess` (no shell). */
@@ -191,10 +198,16 @@ export function buildOpeningPrompt(input: OpeningPromptInput): string {
 export function buildStartArgs(input: {
   name: string;
   prompt: string;
+  permissionMode?: PermissionMode | null;
 }): string[] {
-  // No `--permission-mode` on purpose: a session nobody watches always gets
-  // the CLI's own default, whatever mode other sessions of the Space are in.
-  return ['--bg', '-n', input.name, input.prompt];
+  // The mode is never copied from other sessions of the Space: a session
+  // nobody watches gets the CLI's own default unless the user's bridge
+  // settings name one.
+  const mode =
+    input.permissionMode && PERMISSION_MODES.includes(input.permissionMode)
+      ? ['--permission-mode', input.permissionMode]
+      : [];
+  return ['--bg', '-n', input.name, ...mode, input.prompt];
 }
 
 /**
@@ -595,6 +608,8 @@ export interface EnsureSpawnedRequest {
   skillFile: string;
   /** Budget for the session to register and finish its opening turn. */
   timeoutMs: number;
+  /** From the user's bridge settings; null keeps the CLI default. */
+  permissionMode?: PermissionMode | null;
   paths: BridgePaths;
   /**
    * The prompt that asked for the session was cancelled. Nothing is started
@@ -693,6 +708,7 @@ export async function ensureSpawnedBinding(
             cwd: source.cwd,
             args: buildStartArgs({
               name: sessionName(threadId),
+              permissionMode: request.permissionMode,
               prompt: buildOpeningPrompt({
                 threadId,
                 shimPath: request.shimPath,
