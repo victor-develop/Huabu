@@ -1,0 +1,23 @@
+{
+  "name": "@huabu/claude-bridge",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "huabu-claude-bridge": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "commander": "^13.0.0"
+  },
+  "devDependencies": {
+    "@agentclientprotocol/sdk": "^0.22.1",
+    "@types/node": "^24.13.3",
+    "tsup": "^9.0.0",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.12"
+  }
+}

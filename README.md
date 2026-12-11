@@ -69,6 +69,16 @@ Built-In Pi is an optional alternative, not a setup requirement. Some capabiliti
 
 Huabu does not provide an LLM service as part of the application. Use of a model or external capability may require a separate account, credentials, subscription, or usage charges from its provider.
 
+## Continue a Claude session on the canvas
+
+A Claude Code session already running in the Claude desktop app can be attached to a Space, so the same session keeps working from the Huabu chat box. This works from a source checkout on macOS or Linux, on the machine that runs both Huabu and the Claude app.
+
+```bash
+pnpm claude:install
+```
+
+Then type `/huabu claude` in the Claude session. It starts the local server when needed, creates a Space with an Agent Node bound to that session, and opens it in the browser. See [Claude session bridge](docs/architecture/claude-session-bridge.md) for how it works and its limits.
+
 ## Remote access
 
 To use Huabu from another device, first stop any Huabu server and Vite development server using this instance's credential storage. Then run setup on the hosting machine, either directly or over SSH, and start the server:

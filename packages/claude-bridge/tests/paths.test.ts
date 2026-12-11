@@ -1,0 +1,152 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { tempBridgeHome } from './helpers.js';
+import { readBridgeEnv } from '../src/env.js';
+import {
+  bridgePaths,
+  claudePaths,
+  cliEntryPath,
+  ensureBridgeDirs,
+  isSafeSocketPath,
+  isValidSessionId,
+  isValidThreadId,
+  packageRoot,
+  repoRoot,
+  rfsCliPath,
+  startWebScriptPath,
+} from '../src/paths.js';
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) {
+    await cleanup();
+  }
+});
+
+describe('paths', () => {
+  it('lays out the bridge home', () => {
+    const paths = bridgePaths('/tmp/bridge-home');
+
+    expect(paths).toEqual({
+      home: '/tmp/bridge-home',
+      threadsDir: '/tmp/bridge-home/threads',
+      turnsDir: '/tmp/bridge-home/turns',
+      logsDir: '/tmp/bridge-home/logs',
+      binDir: '/tmp/bridge-home/bin',
+      workspaceDir: '/tmp/bridge-home/workspace',
+      bridgeLog: '/tmp/bridge-home/logs/bridge.log',
+      serverLog: '/tmp/bridge-home/logs/huabu-server.log',
+      shimPath: '/tmp/bridge-home/bin/huabu-claude-bridge',
+    });
+    expect(claudePaths('/tmp/claude')).toEqual({
+      claudeDir: '/tmp/claude',
+      sessionsDir: '/tmp/claude/sessions',
+      projectsDir: '/tmp/claude/projects',
+    });
+  });
+
+  it('creates owner-only directories', async () => {
+    const { paths, cleanup } = await tempBridgeHome();
+    cleanups.push(cleanup);
+
+    await ensureBridgeDirs(paths);
+
+    for (const dir of [paths.home, paths.threadsDir, paths.workspaceDir]) {
+      expect((await stat(dir)).mode & 0o777).toBe(0o700);
+    }
+  });
+
+  it('locates the package and repository', () => {
+    expect(basename(packageRoot())).toBe('claude-bridge');
+    expect(cliEntryPath()).toBe(join(packageRoot(), 'dist', 'cli.js'));
+    expect(rfsCliPath()).toBe(
+      join(repoRoot(), 'packages', 'client-runtime', 'dist', 'rfs.js'),
+    );
+    expect(startWebScriptPath()).toBe(
+      join(repoRoot(), 'scripts', 'start-web.mjs'),
+    );
+  });
+
+  it('validates ids and socket paths', () => {
+    expect(isValidThreadId('thr_1:a.b-c')).toBe(true);
+    expect(isValidThreadId('-leading')).toBe(false);
+    expect(isValidSessionId('local_0f1e2d3c-aaaa-bbbb-cccc-000000000000')).toBe(
+      true,
+    );
+    expect(isValidSessionId('../x')).toBe(false);
+    expect(isSafeSocketPath('/tmp/cc-socks/123.sock')).toBe(true);
+    expect(isSafeSocketPath('/tmp/a b.sock')).toBe(false);
+    expect(isSafeSocketPath('/tmp/"x".sock')).toBe(false);
+    expect(isSafeSocketPath('/tmp/../etc/x.sock')).toBe(false);
+    expect(isSafeSocketPath('relative.sock')).toBe(false);
+  });
+});
+
+describe('readBridgeEnv', () => {
+  it('applies defaults', () => {
+    expect(readBridgeEnv({})).toEqual({
+      home: join(homedir(), '.huabu', 'claude-bridge'),
+      claudeDir: join(homedir(), '.claude'),
+      origin: 'http://127.0.0.1:3001',
+      threadId: null,
+      claudeSession: null,
+      hostSessionId: null,
+      cliSessionId: null,
+      permissionMode: null,
+      relayModel: 'haiku',
+      claudeBin: 'claude',
+      relayTimeoutMs: 120_000,
+      anchorTimeoutMs: 90_000,
+      endSettleMs: 10_000,
+      turnTimeoutMs: 3_600_000,
+      wake: 'background',
+      wakeWaitMs: 10_000,
+      logLevel: 'info',
+    });
+  });
+
+  it('reads overrides and ignores invalid values', () => {
+    const env = readBridgeEnv({
+      HUABU_CLAUDE_BRIDGE_HOME: '/tmp/home',
+      HUABU_ORIGIN: 'http://localhost:4000/',
+      HUABU_THREAD_ID: ' thread-9 ',
+      HUABU_CLAUDE_SESSION: 'local_x',
+      CLAUDE_CODE_HOST_SESSION_ID: 'local_y',
+      CLAUDE_CODE_SESSION_ID: 'cli-z',
+      HUABU_BRIDGE_PERMISSION_MODE: 'bypassPermissions',
+      HUABU_BRIDGE_RELAY_MODEL: 'sonnet',
+      HUABU_BRIDGE_CLAUDE: '/opt/claude',
+      HUABU_BRIDGE_ANCHOR_TIMEOUT: '5',
+      HUABU_BRIDGE_TURN_TIMEOUT: 'nope',
+      HUABU_BRIDGE_LOG_LEVEL: 'debug',
+    });
+
+    expect(env).toMatchObject({
+      home: '/tmp/home',
+      origin: 'http://localhost:4000',
+      threadId: 'thread-9',
+      claudeSession: 'local_x',
+      hostSessionId: 'local_y',
+      cliSessionId: 'cli-z',
+      permissionMode: 'bypassPermissions',
+      relayModel: 'sonnet',
+      claudeBin: '/opt/claude',
+      anchorTimeoutMs: 5000,
+      turnTimeoutMs: 3_600_000,
+      logLevel: 'debug',
+    });
+    expect(
+      readBridgeEnv({
+        HUABU_BRIDGE_PERMISSION_MODE: 'default',
+        HUABU_ORIGIN: 'file:///etc',
+      }),
+    ).toMatchObject({ permissionMode: null, origin: 'http://127.0.0.1:3001' });
+  });
+});
