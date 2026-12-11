@@ -71,6 +71,7 @@ beforeEach(() => {
     error: null,
     profiles: [profile],
     selectableProfileIds: [profile.id],
+    defaultConversationProfileId: null,
     connectedDevices: [],
     agentDefaults: null,
     defaultsError: null,
@@ -272,6 +273,23 @@ describe('browser-local recent conversation Agent', () => {
     });
     await expect(loadDefaultAgentBinding()).resolves.toMatchObject({
       profileId: profile.id,
+    });
+  });
+
+  it('uses the Server default when the remembered choice is no longer selectable', async () => {
+    await rememberConversationAgentBinding({
+      kind: 'external',
+      profileId: 'stale-profile',
+      alias: 'Stale',
+    });
+    listProfiles.mockResolvedValueOnce({
+      ...snapshot,
+      profiles: [profile, { ...profile, id: 'configured', alias: 'Configured' }],
+      selectableProfileIds: [profile.id, 'configured'],
+      defaultConversationProfileId: 'configured',
+    });
+    await expect(loadDefaultAgentBinding()).resolves.toMatchObject({
+      profileId: 'configured',
     });
   });
 

@@ -5,23 +5,25 @@ import { describe, expect, it } from 'vitest';
 
 import { resolveDefaultConversationProfileId } from './default-conversation-agent.js';
 
-const selectable = [
+const visible = [
   { id: 'p-copilot', alias: 'GitHub Copilot' },
   { id: 'p-claude', alias: 'Claude Desktop session' },
   { id: 'p-dup-1', alias: 'Twin' },
   { id: 'p-dup-2', alias: 'twin' },
 ];
 
+const all = () => true;
+
 describe('resolveDefaultConversationProfileId', () => {
   it('returns null when nothing is configured', () => {
-    expect(resolveDefaultConversationProfileId(undefined, selectable)).toBe(
+    expect(resolveDefaultConversationProfileId(undefined, visible, all)).toBe(
       null,
     );
-    expect(resolveDefaultConversationProfileId('   ', selectable)).toBe(null);
+    expect(resolveDefaultConversationProfileId('   ', visible, all)).toBe(null);
   });
 
   it('matches a Profile id exactly', () => {
-    expect(resolveDefaultConversationProfileId('p-claude', selectable)).toBe(
+    expect(resolveDefaultConversationProfileId('p-claude', visible, all)).toBe(
       'p-claude',
     );
   });
@@ -30,7 +32,8 @@ describe('resolveDefaultConversationProfileId', () => {
     expect(
       resolveDefaultConversationProfileId(
         '  claude desktop SESSION ',
-        selectable,
+        visible,
+        all,
       ),
     ).toBe('p-claude');
   });
@@ -39,15 +42,39 @@ describe('resolveDefaultConversationProfileId', () => {
     expect(
       resolveDefaultConversationProfileId('p-claude', [
         { id: 'other', alias: 'p-claude' },
-        ...selectable,
-      ]),
+        ...visible,
+      ], all),
     ).toBe('p-claude');
   });
 
   it('resolves to nothing when the alias is ambiguous or unknown', () => {
-    expect(resolveDefaultConversationProfileId('twin', selectable)).toBe(null);
-    expect(resolveDefaultConversationProfileId('Gemini', selectable)).toBe(
+    expect(resolveDefaultConversationProfileId('twin', visible, all)).toBe(null);
+    expect(resolveDefaultConversationProfileId('Gemini', visible, all)).toBe(
       null,
     );
+  });
+
+  it('resolves to nothing while the named Profile is not selectable', () => {
+    const offline = (id: string) => id !== 'p-claude';
+    expect(
+      resolveDefaultConversationProfileId('p-claude', visible, offline),
+    ).toBe(null);
+    expect(
+      resolveDefaultConversationProfileId(
+        'Claude Desktop session',
+        visible,
+        offline,
+      ),
+    ).toBe(null);
+  });
+
+  it('keeps a shared alias ambiguous while only one twin is selectable', () => {
+    expect(
+      resolveDefaultConversationProfileId(
+        'twin',
+        visible,
+        (id) => id === 'p-dup-1',
+      ),
+    ).toBe(null);
   });
 });
