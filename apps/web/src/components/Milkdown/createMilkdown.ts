@@ -60,6 +60,11 @@ import {
 import { openInNewWindow } from '@/hooks/useElectron';
 import { fingerprintBlocks, type BlockSnapshot } from '@/utils/blockProvenance';
 import {
+  EXTERNAL_APP_LINK_ATTRIBUTE,
+  openExternalAppLink,
+  parseExternalAppHref,
+} from '@/utils/externalAppLink';
+import {
   parseHuabuImageClipboard,
   readHuabuClipboardPayload,
 } from '@/utils/io/clipboard';
@@ -1755,6 +1760,24 @@ function createLinkClickHandler(
     const anchor = target.closest('a[href]');
     if (!anchor || !view.dom.contains(anchor)) return false;
 
+    // The editor empties a non-HTTP(S) href, so a link to another application
+    // is activated from its own attribute and never navigates natively.
+    const externalHref = parseExternalAppHref(
+      anchor.getAttribute(EXTERNAL_APP_LINK_ATTRIBUTE),
+    );
+    if (externalHref) {
+      mouseEvent.preventDefault();
+      if (mouseEvent.button !== 0 || selecting) return false;
+      const followsLink = isMac ? mouseEvent.metaKey : mouseEvent.ctrlKey;
+      const plainClick =
+        !mouseEvent.metaKey &&
+        !mouseEvent.ctrlKey &&
+        !mouseEvent.shiftKey &&
+        !mouseEvent.altKey;
+      if (!followsLink && !(allowPlainClick && plainClick)) return false;
+      return openExternalAppLink(externalHref);
+    }
+
     const rawHref = anchor.getAttribute('href');
     // A node reference (`#node-<id>` or a deep link on this origin) is in-app
     // navigation. It is the only non-HTTP(S) href that may be activated.
@@ -2104,6 +2127,14 @@ export async function createMilkdown(
         }),
     ),
   );
+  crepe.editor.config((ctx) => {
+    ctx.update(linkAttr.key, (attributes) => (mark) => {
+      const externalHref = parseExternalAppHref(mark.attrs.href);
+      return externalHref
+        ? { ...attributes(mark), [EXTERNAL_APP_LINK_ATTRIBUTE]: externalHref }
+        : attributes(mark);
+    });
+  });
   if (previewMode || !editable) {
     // Let ProseMirror render the class itself. Patching link DOM from a view
     // update feeds its DOM observer back into the plugin in editable previews.

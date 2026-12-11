@@ -44,6 +44,15 @@ export const workspaceCapabilitiesSchema = z.object({
    * Workspace. Absent means yes: a local caller, or an older server.
    */
   canCreateSpaces: z.boolean().optional(),
+  /**
+   * URL schemes other than HTTP(S) that a document link may hand to another
+   * application (`claude`, `slack`, …), from the operator's
+   * `HUABU_EXTERNAL_LINK_SCHEMES`. Absent from older servers, which allow none.
+   */
+  externalLinkSchemes: z
+    .array(z.string().regex(/^[a-z][a-z0-9+.-]{0,31}$/))
+    .max(32)
+    .optional(),
 });
 export type WorkspaceCapabilities = z.infer<typeof workspaceCapabilitiesSchema>;
 
