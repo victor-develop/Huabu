@@ -40,15 +40,18 @@ describe('resolveDefaultConversationProfileId', () => {
 
   it('prefers an id over an alias with the same text', () => {
     expect(
-      resolveDefaultConversationProfileId('p-claude', [
-        { id: 'other', alias: 'p-claude' },
-        ...visible,
-      ], all),
+      resolveDefaultConversationProfileId(
+        'p-claude',
+        [{ id: 'other', alias: 'p-claude' }, ...visible],
+        all,
+      ),
     ).toBe('p-claude');
   });
 
   it('resolves to nothing when the alias is ambiguous or unknown', () => {
-    expect(resolveDefaultConversationProfileId('twin', visible, all)).toBe(null);
+    expect(resolveDefaultConversationProfileId('twin', visible, all)).toBe(
+      null,
+    );
     expect(resolveDefaultConversationProfileId('Gemini', visible, all)).toBe(
       null,
     );

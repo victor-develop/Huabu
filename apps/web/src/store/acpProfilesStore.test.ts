@@ -284,7 +284,10 @@ describe('browser-local recent conversation Agent', () => {
     });
     listProfiles.mockResolvedValueOnce({
       ...snapshot,
-      profiles: [profile, { ...profile, id: 'configured', alias: 'Configured' }],
+      profiles: [
+        profile,
+        { ...profile, id: 'configured', alias: 'Configured' },
+      ],
       selectableProfileIds: [profile.id, 'configured'],
       defaultConversationProfileId: 'configured',
     });

@@ -118,7 +118,6 @@ interface AcpProfilesState {
   profiles: AgentProfileView[];
   /** Profile ids that are currently runtime-ready and safe to select. */
   selectableProfileIds: string[];
-  /** The Server operator's default for a browser with no remembered choice. */
   defaultConversationProfileId: string | null;
   /** Active Agentlet control connections, sorted by the server. */
   connectedDevices: ConnectedAgentletDevice[];
