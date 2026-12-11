@@ -118,6 +118,8 @@ interface AcpProfilesState {
   profiles: AgentProfileView[];
   /** Profile ids that are currently runtime-ready and safe to select. */
   selectableProfileIds: string[];
+  /** The Server operator's default for a browser with no remembered choice. */
+  defaultConversationProfileId: string | null;
   /** Active Agentlet control connections, sorted by the server. */
   connectedDevices: ConnectedAgentletDevice[];
   /** Display-only device history; never used for runtime availability. */
@@ -163,6 +165,7 @@ interface AcpProfilesState {
 export const useAcpProfilesStore = create<AcpProfilesState>()((set, get) => ({
   profiles: [],
   selectableProfileIds: [],
+  defaultConversationProfileId: null,
   connectedDevices: [],
   knownDevices: [],
   folderPickerAgentletId: null,
@@ -297,6 +300,8 @@ export const useAcpProfilesStore = create<AcpProfilesState>()((set, get) => ({
         set({
           profiles: res.profiles,
           selectableProfileIds: res.selectableProfileIds,
+          defaultConversationProfileId:
+            res.defaultConversationProfileId ?? null,
           ...(namesRevision === deviceNamesRevision
             ? {
                 connectedDevices: res.connectedDevices,
@@ -353,7 +358,8 @@ export function selectDefaultConversationProfileId(
   state: Pick<
     AcpProfilesState,
     'profiles' | 'selectableProfileIds' | 'recentConversationProfileId'
-  >,
+  > &
+    Partial<Pick<AcpProfilesState, 'defaultConversationProfileId'>>,
 ): string | null {
   const recentProfileId = state.recentConversationProfileId;
   if (recentProfileId === HUABU_AGENT_PROFILE_ID) return recentProfileId;
@@ -363,6 +369,13 @@ export function selectDefaultConversationProfileId(
     state.profiles.some((profile) => profile.id === recentProfileId)
   ) {
     return recentProfileId;
+  }
+  const configuredProfileId = state.defaultConversationProfileId;
+  if (
+    configuredProfileId &&
+    state.selectableProfileIds.includes(configuredProfileId)
+  ) {
+    return configuredProfileId;
   }
   return state.selectableProfileIds[0] ?? null;
 }
