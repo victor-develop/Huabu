@@ -23,6 +23,8 @@ export interface FakeHuabu {
   state: {
     up: boolean;
     configured: boolean;
+    /** Status `PUT /api/workspace` answers with; 200 configures the server. */
+    setHomeStatus: number;
     devices: string[];
     localAgentletId: string | null;
     profiles: Record<string, unknown>[];
@@ -48,6 +50,7 @@ export function fakeHuabu(
   const state: FakeHuabu['state'] = {
     up: true,
     configured: true,
+    setHomeStatus: 200,
     devices: [LOCAL_DEVICE],
     localAgentletId: LOCAL_DEVICE,
     profiles: [],
@@ -90,6 +93,21 @@ export function fakeHuabu(
           : null,
         path: state.configured ? '/tmp/home' : null,
         name: state.configured ? 'home' : null,
+        worldCanvasId: null,
+        capabilities: { canChangeWorkspace: true, nativePicker: false },
+      });
+    }
+    if (route === 'PUT /api/workspace') {
+      if (state.setHomeStatus !== 200) {
+        return json(state.setHomeStatus, { message: 'Workspace is locked' });
+      }
+      state.configured = true;
+      return json(200, {
+        mode: 'free',
+        configured: true,
+        workspaceId: '11111111-1111-4111-8111-111111111111',
+        path: (body as { path: string }).path,
+        name: 'home',
         worldCanvasId: null,
         capabilities: { canChangeWorkspace: true, nativePicker: false },
       });

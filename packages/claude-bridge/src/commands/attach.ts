@@ -3,7 +3,8 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, openSync, closeSync } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { basename, isAbsolute, join, parse } from 'node:path';
 
 import {
   currentSessionFromEnv,
@@ -46,6 +47,11 @@ export interface AttachOptions {
   space?: string;
   /** `--origin <url>`; falls back to `HUABU_ORIGIN`, then the default. */
   origin?: string;
+  /**
+   * `--home <dir>`: folder to use as Huabu's Home folder when it has none yet
+   * (default: the session's cwd). An existing Home folder is never changed.
+   */
+  home?: string;
   /** `--title <t>`: Space / binding title override. */
   title?: string;
   /**
@@ -397,6 +403,31 @@ async function identifySession(
 }
 
 /**
+ * The folder to offer Huabu as its Home folder: an existing directory, with
+ * symlinks resolved. The filesystem root is refused.
+ */
+async function resolveHomeFolder(candidate: string): Promise<string> {
+  if (!isAbsolute(candidate)) {
+    throw new CommandError('--home must be an absolute path.');
+  }
+  let home: string;
+  try {
+    home = await realpath(candidate);
+    if (!(await stat(home)).isDirectory()) throw new Error('not a directory');
+  } catch {
+    throw new CommandError(
+      `Cannot use ${candidate} as the Huabu Home folder: it is not an existing directory.`,
+    );
+  }
+  if (home === parse(home).root) {
+    throw new CommandError(
+      'Refusing to use the filesystem root as the Huabu Home folder; pass --home <dir>.',
+    );
+  }
+  return home;
+}
+
+/**
  * Attaches the current (or `--session`) Claude session to a Huabu Space and
  * prints the browser URL. Returns the exit code: 0 ok, 1 error, 2 when the
  * user must act first (server down without `--start`, no Home folder, a
@@ -438,11 +469,26 @@ export async function runAttach(
     await ensureServer(client, options, context, paths, err, sleep);
 
     const workspace = await client.getWorkspace();
-    if (!workspace.configured) {
-      throw new CommandError(
-        `Huabu has no Home folder yet. Open ${origin} in a browser and choose one, then run attach again.`,
-        USER_ACTION,
-      );
+    if (workspace.configured) {
+      if (options.home !== undefined) {
+        err('Huabu already has a Home folder; --home was ignored.');
+      }
+    } else {
+      const home = await resolveHomeFolder(options.home ?? session.cwd);
+      let configured = false;
+      let reason = 'the server did not accept it';
+      try {
+        configured = (await client.setWorkspacePath(home)).configured;
+      } catch (error) {
+        reason = (error as Error).message;
+      }
+      if (!configured) {
+        throw new CommandError(
+          `Huabu has no Home folder yet and ${home} could not be set as one (${reason}). Open ${origin} in a browser and choose one, then run attach again.`,
+          USER_ACTION,
+        );
+      }
+      err(`Huabu had no Home folder; set it to ${home}`);
     }
 
     const spaces = await client.listSpaces();
