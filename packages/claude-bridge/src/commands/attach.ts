@@ -3,7 +3,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, openSync, closeSync } from 'node:fs';
-import { mkdir, readdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, parse } from 'node:path';
 
 import {
@@ -524,6 +524,9 @@ export async function runAttach(
         reason = (error as Error).message;
       }
       if (!configured) {
+        // Only removes the empty `Huabu` folder this run may have created.
+        if (options.home === undefined && basename(home) === DEFAULT_HOME_NAME)
+          await rmdir(home).catch(() => undefined);
         throw new CommandError(
           `Huabu has no Home folder yet and ${home} could not be set as one (${reason}). ${choose}`,
           USER_ACTION,

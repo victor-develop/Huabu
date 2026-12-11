@@ -4,6 +4,7 @@
 import {
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   writeFile,
@@ -508,6 +509,15 @@ describe('runAttach', () => {
       expect(homePut(server)).toEqual([]);
     }
     expect(io.err.join('')).toContain('--home <dir>');
+  });
+
+  it('leaves no Huabu folder behind when the server refuses the default', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'hb-cwd-')));
+    await writeFile(join(cwd, 'notes.txt'), 'x');
+    const server = fakeHuabu({ configured: false, setHomeStatus: 403 });
+    expect(await attachFrom(cwd, server)).toBe(2);
+    expect(homePut(server)).toEqual([{ path: join(cwd, 'Huabu') }]);
+    expect(await readdir(cwd)).toEqual(['notes.txt']);
   });
 
   it('does not set a Home folder on a server that is not local', async () => {
