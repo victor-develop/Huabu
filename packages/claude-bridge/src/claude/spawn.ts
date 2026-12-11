@@ -608,7 +608,6 @@ export interface EnsureSpawnedRequest {
   skillFile: string;
   /** Budget for the session to register and finish its opening turn. */
   timeoutMs: number;
-  /** From the user's bridge settings; null keeps the CLI default. */
   permissionMode?: PermissionMode | null;
   paths: BridgePaths;
   /**

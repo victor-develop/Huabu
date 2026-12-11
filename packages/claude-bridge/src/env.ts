@@ -1,8 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { readFileSync, statSync } from 'node:fs';
-import { homedir, userInfo } from 'node:os';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { PERMISSION_MODES, WAKE_MODES } from './types.js';
@@ -51,6 +57,8 @@ function spawnEnabled(value: string | null): boolean {
 }
 
 export const SETTINGS_FILE = 'settings.json';
+// Which program the bridge runs is not for a file to decide.
+const ENV_ONLY_SETTINGS = new Set(['HUABU_BRIDGE_CLAUDE']);
 
 /**
  * `HUABU_BRIDGE_*` values from `<bridge home>/settings.json`. Huabu starts the
@@ -60,26 +68,39 @@ export const SETTINGS_FILE = 'settings.json';
  * write it; anything else is ignored.
  */
 export function readSettingsFile(home: string): Record<string, string> {
-  const file = join(home, SETTINGS_FILE);
+  let fd: number | undefined;
   try {
-    const info = statSync(file);
+    // Opened once and never through a link, so what is checked is what is read.
+    fd = openSync(
+      join(home, SETTINGS_FILE),
+      constants.O_RDONLY | constants.O_NOFOLLOW,
+    );
+    const info = fstatSync(fd);
+    const uid = process.getuid?.();
     if (
       !info.isFile() ||
-      info.uid !== userInfo().uid ||
+      uid === undefined ||
+      info.uid !== uid ||
       (info.mode & 0o022) !== 0
     )
       return {};
-    const data: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const data: unknown = JSON.parse(readFileSync(fd, 'utf8'));
     if (typeof data !== 'object' || data === null || Array.isArray(data))
       return {};
     const settings: Record<string, string> = {};
     for (const [key, value] of Object.entries(data)) {
-      if (/^HUABU_BRIDGE_[A-Z_]+$/.test(key) && typeof value === 'string')
+      if (
+        /^HUABU_BRIDGE_[A-Z_]+$/.test(key) &&
+        !ENV_ONLY_SETTINGS.has(key) &&
+        typeof value === 'string'
+      )
         settings[key] = value;
     }
     return settings;
   } catch {
     return {};
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 

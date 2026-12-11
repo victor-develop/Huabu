@@ -1,7 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { chmod, mkdtemp, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -143,6 +150,7 @@ describe('readBridgeEnv', () => {
           HUABU_THREAD_ID: 'thread-x',
           PATH: '/evil',
           HUABU_BRIDGE_SPAWN: false,
+          HUABU_BRIDGE_CLAUDE: '/tmp/other-claude',
         }),
       );
       expect(readSettingsFile(home)).toEqual({
@@ -172,11 +180,25 @@ describe('readBridgeEnv', () => {
       );
       vi.stubEnv('HUABU_CLAUDE_BRIDGE_HOME', home);
       vi.stubEnv('HUABU_BRIDGE_WAKE', 'foreground');
-      const env = readBridgeEnv();
-      expect(env.spawnPermissionMode).toBe('bypassPermissions');
-      expect(env.wake).toBe('foreground');
-      expect(readBridgeEnv({}).spawnPermissionMode).toBeNull();
-      vi.unstubAllEnvs();
+      try {
+        const env = readBridgeEnv();
+        expect(env.spawnPermissionMode).toBe('bypassPermissions');
+        expect(env.wake).toBe('foreground');
+        expect(readBridgeEnv({}).spawnPermissionMode).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it('ignores a symlink and a directory in place of the file', async () => {
+      await write('{"HUABU_BRIDGE_WAKE":"off"}');
+      const real = join(home, SETTINGS_FILE);
+      const linked = await mkdtemp(join(tmpdir(), 'hb-settings-'));
+      await symlink(real, join(linked, SETTINGS_FILE));
+      expect(readSettingsFile(linked)).toEqual({});
+      const asDir = await mkdtemp(join(tmpdir(), 'hb-settings-'));
+      await mkdir(join(asDir, SETTINGS_FILE));
+      expect(readSettingsFile(asDir)).toEqual({});
     });
   });
 
