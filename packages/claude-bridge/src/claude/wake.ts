@@ -10,6 +10,9 @@ const CLAUDE_BUNDLE_ID = 'com.anthropic.claudefordesktop';
 const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
 const WATCH_MS = 5_000;
 const POLL_MS = 100;
+// After focus went back, Claude is only watched this much longer: a later
+// switch to Claude is the user's own.
+const SETTLE_MS = 1_000;
 const DONE_TOAST_SECONDS = 1.6;
 
 // A borderless panel at the top of the main screen. It never becomes key and
@@ -170,12 +173,12 @@ export async function wakeDesktop(
       toast(TOAST_DONE, DONE_TOAST_SECONDS);
     };
     if (previous && previous !== CLAUDE_BUNDLE_ID) {
-      const deadline = now() + WATCH_MS;
-      // Claude may come forward more than once while the session loads.
+      let deadline = now() + WATCH_MS;
       while (now() < deadline) {
         const front = await frontBundleId(exec);
         if (front === CLAUDE_BUNDLE_ID) {
           await exec('open', ['-b', previous]);
+          if (!restored) deadline = now() + SETTLE_MS;
           restored = true;
           announce();
         } else if (front !== null && front !== previous) {

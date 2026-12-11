@@ -4,7 +4,6 @@
 import { spawn as spawnChild } from 'node:child_process';
 
 import { isSafeSocketPath } from '../paths.js';
-
 import { wakeDesktop } from './wake.js';
 
 import type {

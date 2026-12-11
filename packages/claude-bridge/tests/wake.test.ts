@@ -103,6 +103,18 @@ describe('wakeDesktop', () => {
     ).toHaveLength(1);
   });
 
+  it('stops watching a second after focus went back, so a later switch to Claude stays', async () => {
+    const fronts = ['com.apple.Safari', CLAUDE];
+    for (let index = 0; index < 15; index += 1) fronts.push('com.apple.Safari');
+    fronts.push(CLAUDE);
+    const { deps, opens } = harness({ fronts });
+    const handle = await wakeDesktop(URL, { background: true }, deps);
+    expect(await handle.refocus).toEqual({ restored: true });
+    expect(
+      opens().filter((call) => call === 'open -b com.apple.Safari'),
+    ).toHaveLength(1);
+  });
+
   it('leaves focus alone when the user moved to another app', async () => {
     const { deps, opens } = harness({
       fronts: ['com.apple.Safari', 'com.apple.Terminal'],
