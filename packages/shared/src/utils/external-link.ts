@@ -74,18 +74,26 @@ function hasIgnoredCharacter(href: string): boolean {
 }
 
 /**
+ * The scheme of `href` when it could be a link to another application: well
+ * formed, free of characters that disguise a scheme, and not a scheme that is
+ * never configurable. Whether it is allowed is a separate question.
+ */
+export function externalLinkSchemeOf(href: unknown): string | null {
+  if (typeof href !== 'string' || href.length > MAX_HREF_LENGTH) return null;
+  if (hasIgnoredCharacter(href)) return null;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1]?.toLowerCase();
+  return scheme && isConfigurableExternalLinkScheme(scheme) ? scheme : null;
+}
+
+/**
  * Returns `href` unchanged when it is a link to another application through
- * one of the allowed schemes, otherwise `null`. The allowed list is filtered
- * again here, so a list from an untrusted source cannot admit a forbidden
- * scheme.
+ * one of the allowed schemes, otherwise `null`. A forbidden scheme is refused
+ * whatever the allowed list says, so that list need not be trusted.
  */
 export function matchExternalLinkHref(
   href: unknown,
   allowedSchemes: readonly string[],
 ): string | null {
-  if (typeof href !== 'string' || href.length > MAX_HREF_LENGTH) return null;
-  if (hasIgnoredCharacter(href)) return null;
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1]?.toLowerCase();
-  if (!scheme || !isConfigurableExternalLinkScheme(scheme)) return null;
-  return allowedSchemes.includes(scheme) ? href : null;
+  const scheme = externalLinkSchemeOf(href);
+  return scheme && allowedSchemes.includes(scheme) ? (href as string) : null;
 }

@@ -158,7 +158,6 @@ it('opens a link to another application only for a scheme the Server allows', as
       expect(link.getAttribute('href')).toBe('');
     expect(claude.getAttribute('data-external-app-link')).toBe(session);
     expect(script.hasAttribute('data-external-app-link')).toBe(false);
-    expect(other.hasAttribute('data-external-app-link')).toBe(false);
 
     expect(click(script).defaultPrevented).toBe(true);
     expect(click(other).defaultPrevented).toBe(true);

@@ -61,8 +61,8 @@ import { openInNewWindow } from '@/hooks/useElectron';
 import { fingerprintBlocks, type BlockSnapshot } from '@/utils/blockProvenance';
 import {
   EXTERNAL_APP_LINK_ATTRIBUTE,
+  externalAppLinkCandidate,
   openExternalAppLink,
-  parseExternalAppHref,
 } from '@/utils/externalAppLink';
 import {
   parseHuabuImageClipboard,
@@ -1762,10 +1762,8 @@ function createLinkClickHandler(
 
     // The editor empties a non-HTTP(S) href, so a link to another application
     // is activated from its own attribute and never navigates natively.
-    const externalHref = parseExternalAppHref(
-      anchor.getAttribute(EXTERNAL_APP_LINK_ATTRIBUTE),
-    );
-    if (externalHref) {
+    const externalHref = anchor.getAttribute(EXTERNAL_APP_LINK_ATTRIBUTE);
+    if (externalHref !== null) {
       mouseEvent.preventDefault();
       if (mouseEvent.button !== 0 || selecting) return false;
       const followsLink = isMac ? mouseEvent.metaKey : mouseEvent.ctrlKey;
@@ -2129,7 +2127,7 @@ export async function createMilkdown(
   );
   crepe.editor.config((ctx) => {
     ctx.update(linkAttr.key, (attributes) => (mark) => {
-      const externalHref = parseExternalAppHref(mark.attrs.href);
+      const externalHref = externalAppLinkCandidate(mark.attrs.href);
       return externalHref
         ? { ...attributes(mark), [EXTERNAL_APP_LINK_ATTRIBUTE]: externalHref }
         : attributes(mark);

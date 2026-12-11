@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
-import { openExternalAppLink, parseExternalAppHref } from './externalAppLink';
+import {
+  externalAppLinkCandidate,
+  openExternalAppLink,
+  parseExternalAppHref,
+} from './externalAppLink';
 
 const CLAUDE =
   'claude://claude.ai/epitaxy/local_036be4a4-e2bf-42a8-8cbd-814da4890692';
@@ -40,6 +44,15 @@ describe('links to other applications', () => {
     expect(parseExternalAppHref(CLAUDE)).toBeNull();
     useWorkspaceStore.setState({ capabilities: null });
     expect(parseExternalAppHref(CLAUDE)).toBeNull();
+  });
+
+  it('marks a candidate by shape alone and leaves the allowed list to open time', () => {
+    expect(externalAppLinkCandidate('vscode://file/tmp/a')).toBe(
+      'vscode://file/tmp/a',
+    );
+    expect(externalAppLinkCandidate('javascript:alert(1)')).toBeNull();
+    expect(externalAppLinkCandidate('https://example.com')).toBeNull();
+    expect(externalAppLinkCandidate('#node-1')).toBeNull();
   });
 
   it('never follows a script scheme even if the Server lists it', () => {
