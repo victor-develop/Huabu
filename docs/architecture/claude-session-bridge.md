@@ -111,25 +111,25 @@ The skill gives the session three things: the `/huabu claude | space <canvasId> 
 
 ## Environment variables
 
-| Variable                       | Default                    | Purpose                                                                                            |
-| ------------------------------ | -------------------------- | -------------------------------------------------------------------------------------------------- |
-| `HUABU_CLAUDE_BRIDGE_HOME`     | `~/.huabu/claude-bridge`   | Bridge home directory.                                                                             |
-| `HUABU_ORIGIN`                 | `http://127.0.0.1:3001`    | Huabu server used by `attach` and `status`. `exec` and `rfs` use the origin stored in the binding. |
-| `HUABU_THREAD_ID`              | set by Agentlet            | Thread whose binding the ACP bridge serves.                                                        |
-| `HUABU_CLAUDE_SESSION`         | unset                      | Fallback target session (`local_...` or CLI session id) when no binding exists.                    |
-| `HUABU_BRIDGE_PERMISSION_MODE` | from the target transcript | Forces the relay's `--permission-mode`.                                                            |
-| `HUABU_BRIDGE_RELAY_MODEL`     | `haiku`                    | Model of the relay call.                                                                           |
-| `HUABU_BRIDGE_CLAUDE`          | `claude`                   | Claude Code executable used for the relay.                                                         |
-| `HUABU_BRIDGE_RELAY_TIMEOUT`   | `120`                      | Seconds before a relay call is abandoned.                                                          |
-| `HUABU_BRIDGE_ANCHOR_TIMEOUT`  | `90`                       | Seconds to wait for the relayed message to appear in the transcript.                               |
-| `HUABU_BRIDGE_TURN_TIMEOUT`    | `3600`                     | Seconds before a turn ends with an explanatory message.                                            |
-| `HUABU_BRIDGE_WAKE`            | `background`               | How a suspended desktop session is woken: `background` (no focus change), `foreground`, or `off`.  |
-| `HUABU_BRIDGE_WAKE_WAIT`       | `10`                       | Seconds to wait after waking a suspended desktop session.                                          |
-| `HUABU_BRIDGE_END_SETTLE`      | `10`                       | Seconds of silence that confirm the end of a turn without a Stop hook summary.                     |
-| `HUABU_BRIDGE_LOG_LEVEL`       | `info`                     | `debug`, `info`, `warn`, or `error`. Message bodies and tokens are never logged.                   |
-| `CLAUDE_CONFIG_DIR`            | `~/.claude`                | Claude directory holding `sessions/`, `projects/`, and `skills/`.                                  |
-| `CLAUDE_CODE_HOST_SESSION_ID`  | set by the Claude app      | Identifies the current desktop session for `attach`, `exec`, and `rfs`.                            |
-| `CLAUDE_CODE_SESSION_ID`       | set by Claude Code         | CLI session id, used when no host session id exists.                                               |
+| Variable                       | Default                    | Purpose                                                                                                                                                                                                                      |
+| ------------------------------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HUABU_CLAUDE_BRIDGE_HOME`     | `~/.huabu/claude-bridge`   | Bridge home directory.                                                                                                                                                                                                       |
+| `HUABU_ORIGIN`                 | `http://127.0.0.1:3001`    | Huabu server used by `attach` and `status`. `exec` and `rfs` use the origin stored in the binding.                                                                                                                           |
+| `HUABU_THREAD_ID`              | set by Agentlet            | Thread whose binding the ACP bridge serves.                                                                                                                                                                                  |
+| `HUABU_CLAUDE_SESSION`         | unset                      | Fallback target session (`local_...` or CLI session id) when no binding exists.                                                                                                                                              |
+| `HUABU_BRIDGE_PERMISSION_MODE` | from the target transcript | Forces the relay's `--permission-mode`.                                                                                                                                                                                      |
+| `HUABU_BRIDGE_RELAY_MODEL`     | `haiku`                    | Model of the relay call.                                                                                                                                                                                                     |
+| `HUABU_BRIDGE_CLAUDE`          | `claude`                   | Claude Code executable used for the relay.                                                                                                                                                                                   |
+| `HUABU_BRIDGE_RELAY_TIMEOUT`   | `120`                      | Seconds before a relay call is abandoned.                                                                                                                                                                                    |
+| `HUABU_BRIDGE_ANCHOR_TIMEOUT`  | `90`                       | Seconds to wait for the relayed message to appear in the transcript.                                                                                                                                                         |
+| `HUABU_BRIDGE_TURN_TIMEOUT`    | `3600`                     | Seconds before a turn ends with an explanatory message.                                                                                                                                                                      |
+| `HUABU_BRIDGE_WAKE`            | `background`               | How a suspended desktop session is woken: `background` (the Claude app comes forward for a moment, then the app you were in gets focus back, with a toast before and after), `foreground` (Claude stays in front), or `off`. |
+| `HUABU_BRIDGE_WAKE_WAIT`       | `10`                       | Seconds to wait after waking a suspended desktop session.                                                                                                                                                                    |
+| `HUABU_BRIDGE_END_SETTLE`      | `10`                       | Seconds of silence that confirm the end of a turn without a Stop hook summary.                                                                                                                                               |
+| `HUABU_BRIDGE_LOG_LEVEL`       | `info`                     | `debug`, `info`, `warn`, or `error`. Message bodies and tokens are never logged.                                                                                                                                             |
+| `CLAUDE_CONFIG_DIR`            | `~/.claude`                | Claude directory holding `sessions/`, `projects/`, and `skills/`.                                                                                                                                                            |
+| `CLAUDE_CODE_HOST_SESSION_ID`  | set by the Claude app      | Identifies the current desktop session for `attach`, `exec`, and `rfs`.                                                                                                                                                      |
+| `CLAUDE_CODE_SESSION_ID`       | set by Claude Code         | CLI session id, used when no host session id exists.                                                                                                                                                                         |
 
 ## Code entry points
 
