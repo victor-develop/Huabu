@@ -104,9 +104,9 @@ export type TranscriptEvent =
 
 /** Environment-derived settings, see `readBridgeEnv`. */
 /**
- * How a suspended desktop session is woken: `background` opens its link
- * without bringing the app to the front, `foreground` focuses it, `off` never
- * opens it.
+ * How a suspended desktop session is woken: `background` opens its link and
+ * gives focus back to the app that was in front, `foreground` leaves Claude in
+ * front, `off` never opens it.
  */
 export const WAKE_MODES = ['background', 'foreground', 'off'] as const;
 export type WakeMode = (typeof WAKE_MODES)[number];

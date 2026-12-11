@@ -115,23 +115,67 @@ describe('wakeDesktop', () => {
     ).toHaveLength(1);
   });
 
-  it('leaves focus alone when the user moved to another app', async () => {
+  it('goes back to the app the user moved to while the session was waking', async () => {
     const { deps, opens } = harness({
-      fronts: ['com.apple.Safari', 'com.apple.Terminal'],
+      fronts: [
+        'com.apple.Safari',
+        'com.apple.Terminal',
+        CLAUDE,
+        'com.apple.Terminal',
+      ],
     });
+    const handle = await wakeDesktop(URL, { background: true }, deps);
+    expect(await handle.refocus).toEqual({ restored: true });
+    expect(opens()).toEqual([`open -g ${URL}`, 'open -b com.apple.Terminal']);
+  });
+
+  it('does not switch apps when Claude was already in front', async () => {
+    const { deps, events, opens } = harness({ fronts: [CLAUDE] });
     const handle = await wakeDesktop(URL, { background: true }, deps);
     expect(await handle.refocus).toEqual({ restored: false });
     expect(opens()).toEqual([`open -g ${URL}`]);
+    expect(events.at(-1)).toBe(`show:${TOAST_DONE}`);
   });
 
-  it('does not switch apps when Claude was already in front or the front app is unknown', async () => {
-    for (const fronts of [[CLAUDE], [null]]) {
+  it('does not claim success when Claude never comes forward or the front app is unknown', async () => {
+    for (const fronts of [['com.apple.Safari'], [null]]) {
       const { deps, events, opens } = harness({ fronts });
       const handle = await wakeDesktop(URL, { background: true }, deps);
       expect(await handle.refocus).toEqual({ restored: false });
       expect(opens()).toEqual([`open -g ${URL}`]);
-      expect(events.at(-1)).toBe(`show:${TOAST_DONE}`);
+      expect(events).toEqual([`show:${TOAST_WAKING}`, `hide:${TOAST_WAKING}`]);
     }
+  });
+
+  it("sends an overlapping wake back to the first one's app", async () => {
+    const first = harness({
+      fronts: ['com.apple.Safari', CLAUDE, 'com.apple.Safari'],
+    });
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const firstHandle = await wakeDesktop(
+      URL,
+      { background: true },
+      {
+        ...first.deps,
+        sleep: async (ms: number) => {
+          await gate;
+          await first.deps.sleep(ms);
+        },
+      },
+    );
+    const second = harness({ fronts: [CLAUDE, CLAUDE, 'com.apple.Safari'] });
+    const secondHandle = await wakeDesktop(
+      URL,
+      { background: true },
+      second.deps,
+    );
+    expect(await secondHandle.refocus).toEqual({ restored: true });
+    expect(second.opens()).toContain('open -b com.apple.Safari');
+    release();
+    await firstHandle.refocus;
   });
 
   it('ignores a front app whose bundle id is not a plain identifier', async () => {

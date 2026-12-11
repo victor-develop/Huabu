@@ -8,7 +8,8 @@ export const TOAST_DONE = 'Session reactivated.';
 
 const CLAUDE_BUNDLE_ID = 'com.anthropic.claudefordesktop';
 const BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
-const WATCH_MS = 5_000;
+// Long enough for a Claude app that has to start first.
+const WATCH_MS = 15_000;
 const POLL_MS = 100;
 // After focus went back, Claude is only watched this much longer: a later
 // switch to Claude is the user's own.
@@ -21,7 +22,7 @@ const TOAST_SCRIPT = `
 ObjC.import('Cocoa');
 function run(argv) {
   const text = String(argv[0] || '');
-  const seconds = Math.min(Math.max(parseFloat(argv[1]) || 1.6, 0.2), 10);
+  const seconds = Math.min(Math.max(parseFloat(argv[1]) || 1.6, 0.2), 30);
   const app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
   const font = $.NSFont.systemFontOfSizeWeight(13, 0.3);
@@ -113,6 +114,9 @@ function defaultToast(text: string, seconds: number): () => void {
   }
 }
 
+let activeTarget: string | null = null;
+let activeWatches = 0;
+
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -155,7 +159,11 @@ export async function wakeDesktop(
     return { refocus: Promise.resolve({ restored: false }) };
   }
 
-  const previous = await frontBundleId(exec).catch(() => null);
+  const sampled = await frontBundleId(exec).catch(() => null);
+  // A wake that overlaps another one may sample Claude while it is in front
+  // only because of that other wake: go back to where that one is going.
+  const claudeWasFront = sampled === CLAUDE_BUNDLE_ID && !activeTarget;
+  let target = sampled === CLAUDE_BUNDLE_ID ? activeTarget : sampled;
   const hideWaking = toast(TOAST_WAKING, WATCH_MS / 1000 + 1);
   const opened = await exec('open', ['-g', url]);
   if (opened.code !== 0) {
@@ -165,36 +173,47 @@ export async function wakeDesktop(
 
   const watch = async (): Promise<{ restored: boolean }> => {
     let restored = false;
-    let announced = false;
-    const announce = (): void => {
-      if (announced) return;
-      announced = true;
+    if (claudeWasFront) {
       hideWaking();
       toast(TOAST_DONE, DONE_TOAST_SECONDS);
-    };
-    if (previous && previous !== CLAUDE_BUNDLE_ID) {
-      let deadline = now() + WATCH_MS;
-      while (now() < deadline) {
-        const front = await frontBundleId(exec);
-        if (front === CLAUDE_BUNDLE_ID) {
-          await exec('open', ['-b', previous]);
-          if (!restored) deadline = now() + SETTLE_MS;
-          restored = true;
-          announce();
-        } else if (front !== null && front !== previous) {
-          break;
-        }
-        await sleep(POLL_MS);
-      }
+      return { restored };
     }
-    announce();
+    let deadline = now() + WATCH_MS;
+    while (now() < deadline) {
+      const front = await frontBundleId(exec);
+      if (front === CLAUDE_BUNDLE_ID) {
+        if (!target) break;
+        await exec('open', ['-b', target]);
+        if (!restored) {
+          restored = true;
+          deadline = now() + SETTLE_MS;
+          hideWaking();
+          toast(TOAST_DONE, DONE_TOAST_SECONDS);
+        }
+      } else if (front !== null) {
+        // The user moved on: that is where focus goes back to.
+        target = front;
+      }
+      activeTarget = target;
+      await sleep(POLL_MS);
+    }
+    // Claude never came forward: nothing was reactivated as far as we saw.
+    if (!restored) hideWaking();
     return { restored };
   };
 
+  activeTarget = target;
+  activeWatches += 1;
+  const release = (): void => {
+    activeWatches -= 1;
+    if (activeWatches === 0) activeTarget = null;
+  };
   return {
-    refocus: watch().catch(() => {
-      hideWaking();
-      return { restored: false };
-    }),
+    refocus: watch()
+      .catch(() => {
+        hideWaking();
+        return { restored: false };
+      })
+      .finally(release),
   };
 }
