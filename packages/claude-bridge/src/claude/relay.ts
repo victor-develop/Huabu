@@ -4,6 +4,7 @@
 import { spawn as spawnChild } from 'node:child_process';
 
 import { isSafeSocketPath } from '../paths.js';
+import { wakeDesktop } from './wake.js';
 
 import type {
   LiveSession,
@@ -43,8 +44,9 @@ export type SpawnFn = (
 export interface RelayDeps {
   spawn?: SpawnFn;
   /**
-   * Opens a URL with the OS handler; defaults to macOS `open` (`open -g` when
-   * `background`, so the app is not brought to the front). Other platforms: throws.
+   * Opens a URL with the OS handler; defaults to macOS `open`. With
+   * `background` the app that was in front gets focus back (see `wakeDesktop`).
+   * Other platforms: throws.
    */
   openUrl?: (url: string, options: { background: boolean }) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
@@ -484,15 +486,7 @@ async function defaultOpenUrl(
   if (process.platform !== 'darwin') {
     throw new Error('waking a session is only supported on macOS');
   }
-  const args = options.background ? ['-g', url] : [url];
-  const outcome = await spawnProcess('open', args, {
-    stdin: '',
-    cwd: process.cwd(),
-    timeoutMs: 15_000,
-  });
-  if (outcome.code !== 0) {
-    throw new Error(`open exited with code ${String(outcome.code)}`);
-  }
+  await wakeDesktop(url, options);
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
