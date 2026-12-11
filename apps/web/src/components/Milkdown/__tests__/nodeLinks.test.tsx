@@ -132,8 +132,10 @@ it('locates the linked node from a Chat message without opening a tab', async ()
 });
 
 it('opens a link to another application only for a scheme the Server allows', async () => {
-  const assign = vi.fn();
-  vi.stubGlobal('location', { ...window.location, assign });
+  const opened = () =>
+    [...document.querySelectorAll('iframe')].map((frame) =>
+      frame.getAttribute('src'),
+    );
   const capabilities = useWorkspaceStore.getState().capabilities;
   useWorkspaceStore.setState({
     capabilities: {
@@ -162,14 +164,15 @@ it('opens a link to another application only for a scheme the Server allows', as
     expect(click(script).defaultPrevented).toBe(true);
     expect(click(other).defaultPrevented).toBe(true);
     expect(click(claude, { button: 1 }).defaultPrevented).toBe(true);
-    expect(assign).not.toHaveBeenCalled();
+    expect(click(claude, { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(opened()).toEqual([]);
 
     expect(click(claude).defaultPrevented).toBe(true);
     expect(click(slack).defaultPrevented).toBe(true);
-    expect(assign.mock.calls).toEqual([[session], ['slack://open']]);
+    expect(opened()).toEqual([session, 'slack://open']);
     expect(window.open).not.toHaveBeenCalled();
   } finally {
-    vi.unstubAllGlobals();
+    document.querySelectorAll('iframe').forEach((frame) => frame.remove());
     useWorkspaceStore.setState({ capabilities });
   }
 });

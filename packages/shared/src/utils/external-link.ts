@@ -12,8 +12,9 @@ const MAX_HREF_LENGTH = 2048;
 
 /**
  * Never configurable: schemes that run script or read local or
- * browser-internal content in the page's own context, and the web schemes
- * that have a navigation boundary of their own.
+ * browser-internal content in the page's own context, the web schemes that
+ * have a navigation boundary of their own, and operating-system handlers
+ * known to act on hostile input.
  */
 const FORBIDDEN_SCHEMES: ReadonlySet<string> = new Set([
   'javascript',
@@ -34,10 +35,20 @@ const FORBIDDEN_SCHEMES: ReadonlySet<string> = new Set([
   'https',
   'ws',
   'wss',
+  'intent',
+  'search',
+  'search-ms',
+  'ms-msdt',
+  'ms-officecmd',
+  'ms-appinstaller',
 ]);
 
 export function isConfigurableExternalLinkScheme(scheme: string): boolean {
-  return SCHEME.test(scheme) && !FORBIDDEN_SCHEMES.has(scheme);
+  return (
+    SCHEME.test(scheme) &&
+    !FORBIDDEN_SCHEMES.has(scheme) &&
+    !scheme.startsWith('web+')
+  );
 }
 
 /**

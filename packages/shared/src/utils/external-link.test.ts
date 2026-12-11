@@ -28,7 +28,7 @@ describe('parseExternalLinkSchemes', () => {
   it('drops malformed and never-configurable schemes', () => {
     expect(
       parseExternalLinkSchemes(
-        'javascript,data,vbscript,file,blob,about,http,https,ws,chrome,1abc,a b,sla/ck,*,zoommtg',
+        'javascript,data,vbscript,file,blob,about,http,https,ws,chrome,intent,ms-msdt,search-ms,web+x,1abc,a b,sla/ck,*,zoommtg',
       ),
     ).toEqual(['a', 'b', 'zoommtg']);
   });

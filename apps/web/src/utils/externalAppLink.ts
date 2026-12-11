@@ -16,7 +16,9 @@ let allowedSchemes: readonly string[] = [];
 
 /** The Server's list; the Workspace store keeps it current. */
 export function setExternalLinkSchemes(schemes: readonly string[]): void {
-  allowedSchemes = schemes;
+  allowedSchemes = Array.isArray(schemes)
+    ? schemes.filter((scheme) => typeof scheme === 'string')
+    : [];
 }
 
 /**
@@ -35,11 +37,22 @@ export function parseExternalAppHref(
   return matchExternalLinkHref(href, allowedSchemes);
 }
 
-/** Hands the link to the operating system; the page itself stays. */
+const LAUNCH_FRAME_LIFETIME_MS = 2_000;
+
+/**
+ * Hands the link to the operating system from a throwaway frame. Navigating
+ * the page itself would run its unload handlers, and a browser without a
+ * handler for the scheme would replace the page with an error.
+ */
 export function openExternalAppLink(href: string | null | undefined): boolean {
   const externalHref = parseExternalAppHref(href);
   // The desktop shell owns navigation and only forwards HTTP(S).
   if (!externalHref || isElectron()) return false;
-  window.location.assign(externalHref);
+  const frame = document.createElement('iframe');
+  frame.hidden = true;
+  frame.setAttribute('aria-hidden', 'true');
+  frame.src = externalHref;
+  document.body.appendChild(frame);
+  window.setTimeout(() => frame.remove(), LAUNCH_FRAME_LIFETIME_MS);
   return true;
 }

@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { isElectron } from '@/hooks/useElectron';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import {
@@ -10,6 +11,8 @@ import {
   openExternalAppLink,
   parseExternalAppHref,
 } from './externalAppLink';
+
+vi.mock('@/hooks/useElectron', () => ({ isElectron: vi.fn() }));
 
 const CLAUDE =
   'claude://claude.ai/epitaxy/local_036be4a4-e2bf-42a8-8cbd-814da4890692';
@@ -25,9 +28,12 @@ function allow(externalLinkSchemes: string[] | undefined): void {
 }
 
 const initialCapabilities = useWorkspaceStore.getState().capabilities;
-beforeEach(() => allow(['claude', 'slack']));
+beforeEach(() => {
+  vi.mocked(isElectron).mockReturnValue(false);
+  allow(['claude', 'slack']);
+});
 afterEach(() => {
-  vi.unstubAllGlobals();
+  document.querySelectorAll('iframe').forEach((frame) => frame.remove());
   useWorkspaceStore.setState({ capabilities: initialCapabilities });
 });
 
@@ -61,13 +67,40 @@ describe('links to other applications', () => {
     expect(parseExternalAppHref('data:text/html,hi')).toBeNull();
   });
 
-  it('opens an allowed link in place and nothing else', () => {
-    const assign = vi.fn();
-    vi.stubGlobal('location', { ...window.location, assign });
-    expect(openExternalAppLink('javascript:alert(1)')).toBe(false);
-    expect(openExternalAppLink('https://example.com')).toBe(false);
-    expect(assign).not.toHaveBeenCalled();
-    expect(openExternalAppLink(CLAUDE)).toBe(true);
-    expect(assign).toHaveBeenCalledExactlyOnceWith(CLAUDE);
+  const launchFrames = () =>
+    [...document.querySelectorAll('iframe')].map((frame) =>
+      frame.getAttribute('src'),
+    );
+
+  it('opens an allowed link from a throwaway frame and nothing else', () => {
+    vi.useFakeTimers();
+    try {
+      expect(openExternalAppLink('javascript:alert(1)')).toBe(false);
+      expect(openExternalAppLink('https://example.com')).toBe(false);
+      expect(launchFrames()).toEqual([]);
+      expect(openExternalAppLink(CLAUDE)).toBe(true);
+      expect(launchFrames()).toEqual([CLAUDE]);
+      vi.runAllTimers();
+      expect(launchFrames()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens nothing inside the desktop shell', () => {
+    vi.mocked(isElectron).mockReturnValue(true);
+    expect(openExternalAppLink(CLAUDE)).toBe(false);
+    expect(launchFrames()).toEqual([]);
+  });
+
+  it('ignores a malformed list', () => {
+    useWorkspaceStore.setState({
+      capabilities: {
+        canChangeWorkspace: true,
+        nativePicker: false,
+        externalLinkSchemes: 'claude-and-slack' as unknown as string[],
+      },
+    });
+    expect(parseExternalAppHref(CLAUDE)).toBeNull();
   });
 });
