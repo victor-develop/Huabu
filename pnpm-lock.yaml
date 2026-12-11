@@ -738,13 +738,13 @@ importers:
 
   packages/claude-bridge:
     dependencies:
-      '@agentclientprotocol/sdk':
-        specifier: ^0.22.1
-        version: 0.22.1(zod@4.4.3)
       commander:
         specifier: ^13.0.0
         version: 13.1.0
     devDependencies:
+      '@agentclientprotocol/sdk':
+        specifier: ^0.22.1
+        version: 0.22.1(zod@4.4.3)
       '@types/node':
         specifier: ^24.13.3
         version: 24.13.3

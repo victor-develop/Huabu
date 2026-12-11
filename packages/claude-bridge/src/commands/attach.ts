@@ -146,8 +146,33 @@ export function buildShimLaunchCommand(shimPath: string): string {
   return `${shellQuote(shimPath)} acp`;
 }
 
-export function defaultServerLauncher(paths: BridgePaths): ServerLauncher {
-  const root = repoRoot();
+/** Environment of a server started by `attach --start`. */
+export function serverEnv(
+  base: NodeJS.ProcessEnv,
+  port: number,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, SERVER_PORT: String(port) };
+  for (const key of SESSION_ENV_KEYS) {
+    delete env[key];
+  }
+  return env;
+}
+
+export interface ServerLauncherOverrides {
+  /** Repository root; defaults to the checkout this package lives in. */
+  root?: string;
+  /** Script `start` runs with Node.js; defaults to `scripts/start-web.mjs`. */
+  startScript?: string;
+  /** Environment the server extends; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+}
+
+export function defaultServerLauncher(
+  paths: BridgePaths,
+  overrides: ServerLauncherOverrides = {},
+): ServerLauncher {
+  const root = overrides.root ?? repoRoot();
+  const startScript = overrides.startScript ?? startWebScriptPath();
   const openLog = () => openSync(paths.serverLog, 'a', 0o600);
   return {
     artifactsPresent: () =>
@@ -176,19 +201,12 @@ export function defaultServerLauncher(paths: BridgePaths): ServerLauncher {
     start: (port) =>
       new Promise((resolve, reject) => {
         const log = openLog();
-        const env: NodeJS.ProcessEnv = {
-          ...process.env,
-          SERVER_PORT: String(port),
-        };
-        for (const key of SESSION_ENV_KEYS) {
-          delete env[key];
-        }
-        const child = spawn(process.execPath, [startWebScriptPath()], {
+        const child = spawn(process.execPath, [startScript], {
           cwd: root,
           detached: true,
           stdio: ['ignore', log, log],
           shell: false,
-          env,
+          env: serverEnv(overrides.env ?? process.env, port),
         });
         child.once('error', (error) => {
           closeSync(log);
@@ -307,7 +325,6 @@ async function ensureProfile(
 ): Promise<HuabuAgentProfile> {
   let directory: HuabuProfileDirectory = {
     profiles: [],
-    selectableProfileIds: [],
     connectedDevices: [],
     localAgentletId: null,
   };
@@ -472,6 +489,9 @@ export async function runAttach(
         context.deviceTimeoutMs ?? 30_000,
         sleep,
       );
+      // Fetched before anything is created: a server that refuses the token
+      // must not leave an empty Space behind.
+      const token = await client.getConnectionToken();
       // `--new` keeps the Space the session is already attached to.
       let canvasId = options.space ?? sameSpace?.canvasId;
       if (canvasId === undefined) {
@@ -488,7 +508,7 @@ export async function runAttach(
         canvasId,
         profileId: profile.id,
         workingDirPath: session.cwd,
-        token: await client.getConnectionToken(),
+        token,
       });
       if (!isValidThreadId(node.threadId)) {
         throw new CommandError('Huabu returned an unexpected thread id.');

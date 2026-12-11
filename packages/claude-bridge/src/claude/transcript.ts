@@ -32,6 +32,13 @@ const DEFAULT_POLL_MS = 300;
  * by this much silence.
  */
 const DEFAULT_END_SETTLE_MS = 10_000;
+/**
+ * A candidate end followed by a meta `user` line or a tool result usually
+ * means the session is back at work (Stop hook feedback), but not always: the
+ * candidate is kept and given this many settle periods for an assistant line
+ * to show up before it is confirmed after all.
+ */
+const RESUME_SETTLE_FACTOR = 6;
 /** How often `isBusy` is asked once the anchor timeout has passed. */
 const BUSY_CHECK_INTERVAL_MS = 5000;
 const NON_TERMINAL_STOP_REASONS = new Set(['tool_use', 'pause_turn']);
@@ -71,6 +78,11 @@ export class TranscriptTailer {
   /** Byte offset of the next unread complete line. */
   get offset(): number {
     return this.readOffset - this.carry.length;
+  }
+
+  /** Bytes consumed so far, including a trailing partial line. */
+  get bytesRead(): number {
+    return this.readOffset;
   }
 
   /** Reads lines appended since the last call. */
@@ -210,7 +222,7 @@ export async function transcriptHasTurn(
 ): Promise<boolean> {
   const tailer = new TranscriptTailer(transcriptPath, startOffset);
   for (;;) {
-    const before = tailer.offset;
+    const before = tailer.bytesRead;
     const lines = await tailer.poll();
     if (
       lines.some(
@@ -219,7 +231,9 @@ export async function transcriptHasTurn(
     ) {
       return true;
     }
-    if (tailer.offset === before) return false;
+    // A line longer than one poll budget stays in the carry without
+    // completing a line, so progress is measured in bytes read.
+    if (tailer.bytesRead === before) return false;
   }
 }
 
@@ -521,8 +535,10 @@ function hasToolResult(line: Json): boolean {
  * busy), then every mapped event, and returns right after yielding
  * `turn_end`. A terminal assistant line is a candidate end: it is confirmed by
  * a `stop_hook_summary` line, by the next turn starting, or by `endSettleMs`
- * of silence, and withdrawn when the session keeps working (Stop hook
- * feedback). Throws `TurnTimeoutError` when `turnTimeoutMs` elapses first.
+ * of silence, and withdrawn when an assistant line shows the session kept
+ * working. Stop hook feedback (a meta `user` line) or a tool result after the
+ * candidate only extends the wait to six settle periods. Throws
+ * `TurnTimeoutError` when `turnTimeoutMs` elapses first.
  */
 export async function* followTurn(
   options: FollowTurnOptions,
@@ -541,7 +557,8 @@ export async function* followTurn(
   let queued = false;
   let busy = false;
   let busyCheckedAt: number | null = null;
-  let pendingEnd: { at: number; stopReason: string } | null = null;
+  let pendingEnd: { at: number; stopReason: string; settleMs: number } | null =
+    null;
 
   while (!signal?.aborted) {
     const lines = await tailer.poll();
@@ -559,12 +576,17 @@ export async function* followTurn(
       }
       if (!isObject(line) || line.isSidechain === true) continue;
       if (pendingEnd && (line.type === 'assistant' || line.type === 'user')) {
-        if (
-          line.type === 'assistant' ||
-          isHookFeedback(line) ||
-          hasToolResult(line)
-        ) {
+        if (line.type === 'assistant') {
+          // The session kept working: the candidate end is withdrawn.
           pendingEnd = null;
+        } else if (isHookFeedback(line) || hasToolResult(line)) {
+          // Probably back at work, but only an assistant line proves it; a
+          // meta line with nothing after it must not hold the turn open.
+          pendingEnd = {
+            at: now(),
+            stopReason: pendingEnd.stopReason,
+            settleMs: endSettleMs * RESUME_SETTLE_FACTOR,
+          };
         } else {
           // A new human or peer turn starts: the bridged one is over.
           yield { type: 'turn_end', stopReason: pendingEnd.stopReason };
@@ -575,6 +597,7 @@ export async function* followTurn(
         pendingEnd = {
           at: now(),
           stopReason: terminalStopReason(line.message as Json) ?? 'end_turn',
+          settleMs: endSettleMs,
         };
       }
       for (const event of mapTranscriptLine(line)) {
@@ -583,7 +606,11 @@ export async function* followTurn(
           continue;
         }
         if (line.type === 'assistant') {
-          pendingEnd = { at: now(), stopReason: event.stopReason };
+          pendingEnd = {
+            at: now(),
+            stopReason: event.stopReason,
+            settleMs: endSettleMs,
+          };
           continue;
         }
         yield line.type === 'system' && pendingEnd
@@ -594,7 +621,7 @@ export async function* followTurn(
     }
     if (signal?.aborted) return;
     const elapsed = now() - startedAt;
-    if (pendingEnd && now() - pendingEnd.at >= endSettleMs) {
+    if (pendingEnd && now() - pendingEnd.at >= pendingEnd.settleMs) {
       yield { type: 'turn_end', stopReason: pendingEnd.stopReason };
       return;
     }

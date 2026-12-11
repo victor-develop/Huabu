@@ -38,8 +38,6 @@ export interface HuabuDevice {
 /** The parts of `GET /api/acp/profiles` the bridge needs. */
 export interface HuabuProfileDirectory {
   profiles: HuabuAgentProfile[];
-  /** Profiles whose device is connected right now. */
-  selectableProfileIds: string[];
   connectedDevices: HuabuDevice[];
   /** Device identity persisted on the server's own machine, when known. */
   localAgentletId: string | null;
@@ -106,12 +104,9 @@ export interface HuabuClient {
   /** `POST /api/acp/connection-credentials` -> token (kept in memory only). */
   getConnectionToken(): Promise<string>;
   getProfileDirectory(): Promise<HuabuProfileDirectory>;
-  listProfiles(): Promise<HuabuAgentProfile[]>;
   /** Creates an `acp-command` profile on `input.agentletId`. */
   createProfile(input: CreateProfileInput): Promise<HuabuAgentProfile>;
   listSpaces(): Promise<HuabuSpace[]>;
-  /** Null when the Space does not exist or is not readable. */
-  getSpace(canvasId: string): Promise<HuabuSpace | null>;
   createSpace(title: string): Promise<HuabuSpace>;
   /** `POST /api/rfs/:canvasId/agent` with `X-Huabu-Agent-Start: false`. */
   createAgentNode(input: CreateAgentNodeInput): Promise<HuabuAgentNode>;
@@ -235,16 +230,10 @@ export function createHuabuClient(options: HuabuClientOptions): HuabuClient {
     const devices = Array.isArray(data.connectedDevices)
       ? data.connectedDevices
       : [];
-    const selectable = Array.isArray(data.selectableProfileIds)
-      ? data.selectableProfileIds
-      : [];
     return {
       profiles: data.profiles
         .map(parseProfile)
         .filter((profile): profile is HuabuAgentProfile => profile !== null),
-      selectableProfileIds: selectable.filter(
-        (id): id is string => typeof id === 'string',
-      ),
       connectedDevices: devices.flatMap((device) => {
         const agentletId = isRecord(device) ? str(device.agentletId) : null;
         return agentletId && isRecord(device)
@@ -303,10 +292,6 @@ export function createHuabuClient(options: HuabuClientOptions): HuabuClient {
 
     getProfileDirectory,
 
-    async listProfiles() {
-      return (await getProfileDirectory()).profiles;
-    },
-
     async createProfile(input) {
       const data = await request('POST', '/api/acp/profiles', {
         body: {
@@ -320,11 +305,6 @@ export function createHuabuClient(options: HuabuClientOptions): HuabuClient {
     },
 
     listSpaces,
-
-    async getSpace(canvasId) {
-      const spaces = await listSpaces();
-      return spaces.find((space) => space.canvasId === canvasId) ?? null;
-    },
 
     async createSpace(title) {
       const data = await request('POST', '/api/canvas', { body: { title } });

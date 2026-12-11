@@ -371,6 +371,8 @@ export async function runAcpServer(
 
     // Pid, socket, CLI session id and transcript all change when Desktop
     // restarts the process, so they are looked up right before each attempt.
+    // The start offset is taken once per transcript file: a retry must still
+    // see a first note that landed after all.
     let transcriptPath: string | null = null;
     let startOffset = 0;
     const relay = await relayWithWake(
@@ -386,13 +388,11 @@ export async function runAcpServer(
         resolve: async () => {
           const live = await resolveLive(target);
           if (!live) return null;
-          transcriptPath = await findTranscriptPath(
-            live.cliSessionId,
-            sessionDeps,
-          );
-          startOffset = transcriptPath
-            ? await transcriptSize(transcriptPath)
-            : 0;
+          const path = await findTranscriptPath(live.cliSessionId, sessionDeps);
+          if (path !== transcriptPath) {
+            transcriptPath = path;
+            startOffset = path ? await transcriptSize(path) : 0;
+          }
           return live;
         },
         permissionMode,
@@ -469,7 +469,7 @@ export async function runAcpServer(
           continue;
         }
         if (event.type === 'queued') {
-          logger.info('turn queued behind a running turn', { turnId });
+          logger.info('note accepted into the session queue', { turnId });
           continue;
         }
         if (event.type === 'turn_end') {

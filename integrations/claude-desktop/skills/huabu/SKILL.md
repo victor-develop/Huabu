@@ -5,7 +5,7 @@ description: Attach this Claude session to a Huabu canvas so the user can keep w
 
 # Huabu
 
-Bridge this live Claude session to a Huabu Space. 触发: `/huabu claude`、`/huabu`、「接到 huabu」。
+Bridge this live Claude session to a Huabu Space.
 
 Shim (every command below goes through it):
 
@@ -47,15 +47,15 @@ The canvas id is the path segment after `/canvas/` in a Huabu URL. Handle the re
 "$HB" status
 ```
 
-Summarize which Spaces this session is attached to and whether the server is reachable.
+The output lists every attachment on this machine, for all Claude sessions, and whether each Huabu server is reachable. Summarize it, and point out which entries belong to this session: their `session` id equals `$CLAUDE_CODE_HOST_SESSION_ID` or `$CLAUDE_CODE_SESSION_ID`.
 
 ### `detach`
 
 ```bash
-"$HB" detach --session "${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}"
+"$HB" detach
 ```
 
-Removes this session's bindings only. The Agent Node stays on the canvas; tell the user they can delete it there.
+Without arguments it removes this session's bindings only. The Agent Node stays on the canvas; tell the user they can delete it there.
 
 ## While attached
 

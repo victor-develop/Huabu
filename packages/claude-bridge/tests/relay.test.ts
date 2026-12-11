@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { HOST_ID } from './fixtures.js';
+import { relayStream } from './helpers.js';
 import {
   buildRelayArgs,
   buildRelayPrompt,
@@ -13,6 +14,7 @@ import {
   relayOnce,
   relayWithWake,
   sanitizeRelayText,
+  spawnProcess,
 } from '../src/claude/relay.js';
 
 import type {
@@ -46,21 +48,38 @@ const live: LiveSession = {
   entrypoint: 'claude-desktop',
 };
 
-function ok(result: string): SpawnOutcome {
-  return {
+const TO = `uds:${SOCKET}`;
+/** stdin of a relay run for `request`, as `relayStream` expects it. */
+const STDIN = buildRelayPrompt(SOCKET, request.message);
+
+type Outcome = SpawnOutcome | ((stdin: string) => SpawnOutcome);
+
+/**
+ * A relay run that exits 0. `DELIVERED` comes with a successful SendMessage
+ * call, `FAILED ...` with a rejected one, anything else with no call at all.
+ */
+function ok(result: string): Outcome {
+  return (stdin) => ({
     code: 0,
-    stdout: JSON.stringify({ type: 'result', result }),
+    stdout: relayStream(stdin, {
+      summary: result,
+      call: result.startsWith('DELIVERED') || result.startsWith('FAILED'),
+      reply: result.startsWith('FAILED')
+        ? '{"success":false}'
+        : '{"success":true}',
+    }),
     stderr: '',
     timedOut: false,
-  };
+  });
 }
 
-function recorder(...outcomes: SpawnOutcome[]) {
+function recorder(...outcomes: Outcome[]) {
   const calls: { command: string; args: readonly string[]; stdin: string }[] =
     [];
   const spawn: SpawnFn = async (command, args, options) => {
     calls.push({ command, args, stdin: options.stdin });
-    return outcomes[Math.min(calls.length, outcomes.length) - 1]!;
+    const outcome = outcomes[Math.min(calls.length, outcomes.length) - 1]!;
+    return typeof outcome === 'function' ? outcome(options.stdin) : outcome;
   };
   return { calls, spawn };
 }
@@ -79,6 +98,33 @@ describe('buildTurnNote', () => {
     expect(note).toContain('read it before you touch the canvas');
     expect(note).not.toContain('Guide with');
     expect(extractUserRequest('plain text')).toBeNull();
+  });
+
+  it('treats a wrapped request with no attached context as the whole message', () => {
+    const note = buildTurnNote({
+      turnId: '0a1b2c3d',
+      turnFilePath: '/tmp/turns/0a1b2c3d.md',
+      shimPath: SHIM,
+      firstPrompt: false,
+      text: '<user_request>\nWhat is 17 x 3?\n</user_request>',
+    });
+    expect(note).toContain('What is 17 x 3?');
+    expect(note).toContain('no need to read the file');
+  });
+
+  it('flags a slash command inside the user_request wrapper only', () => {
+    const wrapped = (body: string, context = '') =>
+      buildTurnNote({
+        turnId: '0a1b2c3d',
+        turnFilePath: '/tmp/turns/0a1b2c3d.md',
+        shimPath: SHIM,
+        firstPrompt: false,
+        text: `${context}<user_request>\n${body}\n</user_request>`,
+      });
+    expect(wrapped('/review the diff')).toContain('cannot run slash commands');
+    expect(wrapped('review /tmp/a', '/not a command\n')).not.toContain(
+      'cannot run slash commands',
+    );
   });
 
   const input = {
@@ -155,7 +201,8 @@ describe('relay prompt and args', () => {
       '--model',
       'haiku',
       '--output-format',
-      'json',
+      'stream-json',
+      '--verbose',
       '--strict-mcp-config',
       '--no-session-persistence',
       '-n',
@@ -171,32 +218,87 @@ describe('relay prompt and args', () => {
 });
 
 describe('parseRelayOutput', () => {
-  it('accepts DELIVERED and reports failures without throwing', () => {
-    expect(parseRelayOutput('{"result":"DELIVERED"}\n')).toEqual({
+  const expected = { to: TO, message: request.message };
+  const parse = (options: Parameters<typeof relayStream>[1]) =>
+    parseRelayOutput(relayStream(STDIN, options), expected);
+
+  it('accepts a SendMessage call to the attached socket that succeeded', () => {
+    expect(parse({})).toEqual({
       delivered: true,
       detail: 'DELIVERED',
       ambiguous: false,
     });
-    expect(parseRelayOutput('{"result":"FAILED no such peer"}')).toEqual({
+    // The tool result decides, whatever the model says afterwards.
+    expect(parse({ summary: 'FAILED not really' }).delivered).toBe(true);
+    expect(parse({ summary: 'I sent: secret plan' }).delivered).toBe(true);
+  });
+
+  it('reports a rejected call as a definite failure', () => {
+    expect(
+      parse({ summary: 'FAILED no such peer', reply: '{"success":false}' }),
+    ).toEqual({
       delivered: false,
       detail: 'FAILED no such peer',
       ambiguous: false,
     });
-    // Free-form model output may repeat the message, so it is never quoted.
+    // A model that claims DELIVERED cannot override the tool result, and
+    // free-form model output is never quoted: it may repeat the message.
     expect(
-      parseRelayOutput('{"result":"I sent: secret plan for the launch"}'),
+      parse({ summary: 'DELIVERED', reply: 'socket closed', isError: true }),
     ).toEqual({
+      delivered: false,
+      detail: 'FAILED SendMessage returned an error',
+      ambiguous: false,
+    });
+  });
+
+  it('does not trust a verdict with no visible call', () => {
+    expect(parse({ call: false })).toEqual({
       delivered: false,
       detail: 'the relay did not confirm delivery',
       ambiguous: true,
     });
+    expect(parse({ call: false, summary: 'FAILED peer gone' })).toEqual({
+      delivered: false,
+      detail: 'FAILED peer gone',
+      ambiguous: false,
+    });
     expect(
-      parseRelayOutput(
-        '[{"type":"system"},{"type":"result","result":"DELIVERED."}]',
-      ).delivered,
-    ).toBe(true);
-    expect(parseRelayOutput('not json').delivered).toBe(false);
-    expect(parseRelayOutput('{"is_error":true}').delivered).toBe(false);
+      parseRelayOutput('{"type":"result","result":"DELIVERED"}', expected),
+    ).toMatchObject({ delivered: false, ambiguous: true });
+  });
+
+  it('rejects a call addressed to another session', () => {
+    const verdict = parse({ to: 'uds:/tmp/cc-socks/9999.sock' });
+    expect(verdict).toMatchObject({ delivered: false, ambiguous: true });
+    expect(verdict.detail).toContain('other than the attached one');
+  });
+
+  it('keeps an unreadable or missing tool result ambiguous', () => {
+    expect(parse({ reply: 'queued for delivery' }).delivered).toBe(true);
+    expect(
+      parse({ reply: 'queued for delivery', summary: 'FAILED held' }),
+    ).toEqual({ delivered: false, detail: 'FAILED held', ambiguous: true });
+    expect(parse({ reply: null })).toMatchObject({
+      delivered: false,
+      ambiguous: true,
+    });
+  });
+
+  it('notes a reworded note and reads a JSON array of events', () => {
+    const stream = relayStream(STDIN);
+    expect(
+      parseRelayOutput(stream, { to: TO, message: 'something else' }).detail,
+    ).toBe('DELIVERED (the relay changed the note text)');
+    const array = `[${stream.trim().split('\n').join(',')}]`;
+    expect(parseRelayOutput(array, expected).delivered).toBe(true);
+    expect(parseRelayOutput('not json', expected)).toMatchObject({
+      delivered: false,
+      ambiguous: true,
+    });
+    expect(parseRelayOutput('{"is_error":true}', expected).delivered).toBe(
+      false,
+    );
   });
 });
 
@@ -225,12 +327,24 @@ describe('relayOnce', () => {
       detail: 'FAILED peer gone',
     });
 
+    // A process that started may have sent the note before it failed.
     const exited = await relayOnce(request, {
       spawn: recorder({ code: 1, stdout: '', stderr: 'boom', timedOut: false })
         .spawn,
     });
-    expect(exited.delivered).toBe(false);
+    expect(exited).toMatchObject({ delivered: false, ambiguous: true });
     expect(exited.detail).toContain('code 1');
+
+    // ... and a send the stream shows as successful counts even then.
+    const sentThenFailed = await relayOnce(request, {
+      spawn: recorder((stdin) => ({
+        code: 1,
+        stdout: relayStream(stdin).split('\n').slice(0, 3).join('\n'),
+        stderr: 'API Error: 529',
+        timedOut: false,
+      })).spawn,
+    });
+    expect(sentThenFailed).toMatchObject({ delivered: true });
 
     const timedOut = await relayOnce(request, {
       spawn: recorder({ code: null, stdout: '', stderr: '', timedOut: true })
@@ -243,8 +357,25 @@ describe('relayOnce', () => {
         throw new Error('ENOENT');
       },
     });
-    expect(thrown).toMatchObject({ delivered: false });
+    expect(thrown).toMatchObject({ delivered: false, notStarted: true });
     expect(thrown.detail).toContain('ENOENT');
+
+    const missing = await relayOnce(request, {
+      spawn: recorder({
+        code: null,
+        stdout: '',
+        stderr: 'spawn claude-stub ENOENT',
+        timedOut: false,
+        spawnError: 'ENOENT',
+      }).spawn,
+    });
+    expect(missing).toMatchObject({
+      delivered: false,
+      notStarted: true,
+      ambiguous: false,
+    });
+    expect(missing.detail).toContain('HUABU_BRIDGE_CLAUDE');
+    expect(missing.detail).toContain('claude-stub');
   });
 
   it('does not spawn for an unsafe socket path', async () => {
@@ -353,6 +484,97 @@ describe('relayWithWake', () => {
     expect(opened).toEqual([]);
   });
 
+  it('sends once when a failed exit is confirmed by the transcript later', async () => {
+    const opened: string[] = [];
+    let checks = 0;
+    const { calls, spawn } = recorder(
+      { code: 1, stdout: '', stderr: 'API Error: 529', timedOut: false },
+      ok('DELIVERED'),
+    );
+    const result = await relayWithWake(
+      {
+        ...wakeRequest,
+        resolve: async () => live,
+        confirmDelivered: async () => ++checks === 4,
+      },
+      {
+        spawn,
+        openUrl: async (url) => void opened.push(url),
+        sleep: async () => undefined,
+      },
+    );
+    expect(result).toMatchObject({ delivered: true, woke: false });
+    expect(calls).toHaveLength(1);
+    expect(opened).toEqual([]);
+
+    // Never confirmed: still no second send and no wake.
+    const unconfirmed = recorder(
+      { code: 1, stdout: '', stderr: '', timedOut: false },
+      ok('DELIVERED'),
+    );
+    const failed = await relayWithWake(
+      {
+        ...wakeRequest,
+        resolve: async () => live,
+        confirmDelivered: async () => false,
+      },
+      {
+        spawn: unconfirmed.spawn,
+        openUrl: async (url) => void opened.push(url),
+        sleep: async () => undefined,
+      },
+    );
+    expect(failed).toMatchObject({ delivered: false, ambiguous: true });
+    expect(unconfirmed.calls).toHaveLength(1);
+    expect(opened).toEqual([]);
+  });
+
+  it('checks the transcript again after the wake, before a second send', async () => {
+    let checks = 0;
+    const order: string[] = [];
+    const { calls, spawn } = recorder(ok('FAILED a'), ok('DELIVERED'));
+    const result = await relayWithWake(
+      {
+        ...wakeRequest,
+        resolve: async () => live,
+        confirmDelivered: async () => {
+          order.push('confirm');
+          return ++checks === 2;
+        },
+      },
+      {
+        spawn,
+        openUrl: async () => void order.push('wake'),
+        sleep: async () => undefined,
+      },
+    );
+    expect(order).toEqual(['confirm', 'wake', 'confirm']);
+    expect(result).toMatchObject({ delivered: true, woke: true });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('does not wake or retry when the relay process cannot start', async () => {
+    const opened: string[] = [];
+    const { calls, spawn } = recorder({
+      code: null,
+      stdout: '',
+      stderr: '',
+      timedOut: false,
+      spawnError: 'ENOENT',
+    });
+    const result = await relayWithWake(
+      { ...wakeRequest, resolve: async () => live },
+      {
+        spawn,
+        openUrl: async (url) => void opened.push(url),
+        sleep: async () => undefined,
+      },
+    );
+    expect(result).toMatchObject({ delivered: false, notStarted: true });
+    expect(calls).toHaveLength(1);
+    expect(opened).toEqual([]);
+  });
+
   it('skips the retry when the transcript already shows the message', async () => {
     const { calls, spawn } = recorder(ok('FAILED a'), ok('DELIVERED'));
     const result = await relayWithWake(
@@ -411,5 +633,75 @@ describe('relayWithWake', () => {
       expect(result).toMatchObject({ delivered: false, session: null });
     }
     expect(opened).toEqual([]);
+  });
+});
+
+describe('spawnProcess', () => {
+  const node = process.execPath;
+  const options = { stdin: '', cwd: process.cwd(), timeoutMs: 10_000 };
+
+  it('passes stdin, captures both streams and reports the exit code', async () => {
+    const outcome = await spawnProcess(
+      node,
+      [
+        '-e',
+        "process.stdin.on('data', (d) => process.stdout.write(String(d).toUpperCase())); process.stdin.on('end', () => { process.stderr.write('warn'); process.exitCode = 3; });",
+      ],
+      { ...options, stdin: 'hello' },
+    );
+    expect(outcome).toEqual({
+      code: 3,
+      stdout: 'HELLO',
+      stderr: 'warn',
+      timedOut: false,
+      aborted: false,
+    });
+  });
+
+  it('kills a process that outlives the timeout', async () => {
+    const outcome = await spawnProcess(
+      node,
+      ['-e', "process.stdout.write('started'); setInterval(() => {}, 1000);"],
+      { ...options, timeoutMs: 300 },
+    );
+    expect(outcome).toMatchObject({ timedOut: true, aborted: false });
+    expect(outcome.code).toBeNull();
+    expect(outcome.spawnError).toBeUndefined();
+  });
+
+  it('kills the process on abort and skips a pre-aborted run', async () => {
+    const abort = new AbortController();
+    const running = spawnProcess(node, ['-e', 'setInterval(() => {}, 1000);'], {
+      ...options,
+      signal: abort.signal,
+    });
+    setTimeout(() => abort.abort(), 100);
+    expect(await running).toMatchObject({ aborted: true, timedOut: false });
+
+    const skipped = await spawnProcess(node, ['-e', 'process.exit(0)'], {
+      ...options,
+      signal: abort.signal,
+    });
+    expect(skipped).toMatchObject({ aborted: true, code: null });
+  });
+
+  it('reports an executable that cannot be started', async () => {
+    const outcome = await spawnProcess(
+      '/nonexistent/huabu-claude-bridge-test/claude',
+      [],
+      options,
+    );
+    expect(outcome).toMatchObject({ code: null, spawnError: 'ENOENT' });
+    expect(outcome.timedOut).toBe(false);
+  });
+
+  it('caps captured output at 1 MB', async () => {
+    const outcome = await spawnProcess(
+      node,
+      ['-e', "process.stdout.write('x'.repeat(3 * 1024 * 1024));"],
+      options,
+    );
+    expect(outcome.code).toBe(0);
+    expect(outcome.stdout).toHaveLength(1024 * 1024);
   });
 });

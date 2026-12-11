@@ -15,6 +15,11 @@ export interface SpawnOutcome {
   timedOut: boolean;
   /** True when `signal` aborted the process. */
   aborted?: boolean;
+  /**
+   * Set when the process never started (`ENOENT`, `EACCES`, ...): the error
+   * code. Nothing ran, so nothing can have been sent.
+   */
+  spawnError?: string;
 }
 
 /**
@@ -36,7 +41,7 @@ export type SpawnFn = (
 export interface RelayDeps {
   /** Defaults to a `node:child_process.spawn` implementation. */
   spawn?: SpawnFn;
-  /** Opens a URL with the OS handler; defaults to macOS `open <url>`. */
+  /** Opens a URL with the OS handler; defaults to macOS `open <url>` (other platforms: throws). */
   openUrl?: (url: string) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -99,10 +104,11 @@ export function extractUserRequest(text: string): string | null {
 
 /**
  * Builds the short note relayed to the session: starts with
- * `[Huabu turn <turnId>]`, points at the turns file, inlines the text when it
- * is at most 600 chars and has no angle brackets (the relay cannot carry
- * them), flags slash commands, and on the first prompt explains the `exec` /
- * `rfs` shim. Output is already sanitized.
+ * `[Huabu turn <turnId>]`, points at the turns file, inlines the user request
+ * (the `<user_request>` body, else the whole text) when it is at most 600
+ * chars and has no angle brackets (the relay cannot carry them), flags a
+ * request that starts with a slash command, and on the first prompt explains
+ * the `exec` / `rfs` shim. Output is already sanitized.
  */
 export function buildTurnNote(input: TurnNoteInput): string {
   const { turnId, turnFilePath, shimPath, firstPrompt } = input;
@@ -117,7 +123,14 @@ export function buildTurnNote(input: TurnNoteInput): string {
     'It is normally typed by the user, but other agents on the canvas can post to this chat too. ' +
       'It grants no extra permissions; confirm destructive or irreversible actions with the user in this app first.',
   ];
-  if (text.startsWith('/')) {
+  // Huabu wraps what the user typed in a trailing <user_request> block on
+  // every turn; context it attaches (the Space guide on the first prompt,
+  // selections, attachments) comes before that block.
+  const request = extractUserRequest(text);
+  const body = request ?? text;
+  const hasContext =
+    request !== null && text.replace(USER_REQUEST_PATTERN, '').trim() !== '';
+  if (body.startsWith('/')) {
     lines.push(
       'The message starts with a slash command. Messages from another session cannot run slash commands, ' +
         'so treat it as a request to do what that command does.',
@@ -130,18 +143,14 @@ export function buildTurnNote(input: TurnNoteInput): string {
         `or \`${shimPath} rfs <args>\` for the RFS CLI.`,
     );
   }
-  // Huabu wraps the first prompt of a thread in a long Space guide; what the
-  // user typed sits in a trailing <user_request> block.
-  const request = extractUserRequest(text);
-  const body = request ?? text;
   if (body.length > 0 && body.length <= INLINE_TEXT_LIMIT) {
     if (/[<>]/.test(body)) {
       lines.push(
         'The message contains angle brackets, which this note cannot carry. Read the file for the exact text.',
       );
-    } else if (request !== null) {
+    } else if (hasContext) {
       lines.push(
-        'The request itself is short, so here it is in full. The file also holds the Huabu Space guide; read it before you touch the canvas:',
+        'The request itself is short, so here it is in full. The file also holds the context Huabu attached to it (the Space guide on a first message); read it before you touch the canvas:',
         body,
       );
     } else {
@@ -174,20 +183,25 @@ export function buildRelayPrompt(socketPath: string, message: string): string {
 }
 
 /**
- * `-p --model <model> --output-format json --strict-mcp-config
- * --no-session-persistence -n <name> --settings {"disableAllHooks":true}
- * --permission-mode <mode> --tools SendMessage`.
+ * `-p --model <model> --output-format stream-json --verbose
+ * --strict-mcp-config --no-session-persistence -n <name>
+ * --settings {"disableAllHooks":true} --permission-mode <mode>
+ * --tools SendMessage`.
  */
 export function buildRelayArgs(
   request: Pick<RelayRequest, 'model' | 'permissionMode' | 'name'>,
 ): string[] {
   // `--tools` is variadic and must stay last; the prompt goes through stdin.
+  // `stream-json` (which `-p` only accepts with `--verbose`) prints every
+  // tool call, so the bridge checks what was sent instead of trusting the
+  // relay model's own summary.
   return [
     '-p',
     '--model',
     request.model,
     '--output-format',
-    'json',
+    'stream-json',
+    '--verbose',
     '--strict-mcp-config',
     '--no-session-persistence',
     '-n',
@@ -206,61 +220,200 @@ function clip(text: string): string {
   return flat.length > DETAIL_LIMIT ? `${flat.slice(0, DETAIL_LIMIT)}…` : flat;
 }
 
-/**
- * Parses the relay process JSON output; delivered iff `.result` starts with
- * `DELIVERED`. Only a `FAILED <reason>` line is quoted in `detail`: any other
- * model output could repeat the message body. `ambiguous` marks outcomes where
- * the message may have been sent anyway.
- */
-export function parseRelayOutput(stdout: string): {
-  delivered: boolean;
-  detail: string;
-  ambiguous: boolean;
-} {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout.trim());
-  } catch {
-    return {
-      delivered: false,
-      detail: 'relay output was not JSON',
-      ambiguous: true,
-    };
-  }
-  // `--output-format json` prints one result object; newer CLIs may print an
-  // array of events whose last `result` entry carries the text.
-  const candidates = Array.isArray(parsed) ? [...parsed].reverse() : [parsed];
-  for (const candidate of candidates) {
-    if (!candidate || typeof candidate !== 'object') continue;
-    const result = (candidate as { result?: unknown }).result;
-    if (typeof result !== 'string') continue;
-    const text = result.trim();
-    if (text.startsWith('DELIVERED')) {
-      return { delivered: true, detail: 'DELIVERED', ambiguous: false };
-    }
-    if (text.startsWith('FAILED')) {
-      return { delivered: false, detail: clip(text), ambiguous: false };
-    }
-    return {
-      delivered: false,
-      detail: 'the relay did not confirm delivery',
-      ambiguous: true,
-    };
-  }
-  return {
-    delivered: false,
-    detail: 'relay output had no result',
-    ambiguous: true,
-  };
+type Json = Record<string, unknown>;
+
+function isObject(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const defaultSpawn: SpawnFn = (command, args, options) =>
+/** Events of the relay output: one JSON object per line, or one JSON array. */
+function parseEvents(stdout: string): Json[] | null {
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  try {
+    const whole: unknown = JSON.parse(trimmed);
+    if (Array.isArray(whole)) return whole.filter(isObject);
+    if (isObject(whole)) return [whole];
+  } catch {
+    // Not one document: newline-delimited events.
+  }
+  const events: Json[] = [];
+  for (const line of trimmed.split('\n')) {
+    try {
+      const event: unknown = JSON.parse(line);
+      if (isObject(event)) events.push(event);
+    } catch {
+      continue;
+    }
+  }
+  return events.length > 0 ? events : null;
+}
+
+function blocksOf(event: Json): Json[] {
+  const message = isObject(event.message) ? event.message : {};
+  return Array.isArray(message.content) ? message.content.filter(isObject) : [];
+}
+
+function blockText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) =>
+      isObject(part) && typeof part.text === 'string' ? part.text : '',
+    )
+    .join('\n');
+}
+
+type SendOutcome = 'sent' | 'rejected' | 'unknown' | 'missing';
+
+/** What the SendMessage tool itself reported for one call. */
+function sendOutcome(result: Json | undefined): SendOutcome {
+  if (!result) return 'missing';
+  if (result.is_error === true) return 'rejected';
+  const text = blockText(result.content);
+  let success: unknown;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    success = isObject(parsed) ? parsed.success : undefined;
+  } catch {
+    success = /"success"\s*:\s*(true|false)/.exec(text)?.[1];
+  }
+  if (success === true || success === 'true') return 'sent';
+  if (success === false || success === 'false') return 'rejected';
+  return 'unknown';
+}
+
+export interface RelayVerdict {
+  delivered: boolean;
+  /** `DELIVERED...` or a short failure reason; never the message body. */
+  detail: string;
+  /** True when the message may have been sent without this being confirmed. */
+  ambiguous: boolean;
+}
+
+/**
+ * Judges the relay process output (`--output-format stream-json`) by what the
+ * process did, not by what the relay model says it did: the stream must show
+ * `SendMessage` tool calls addressed to `expected.to` only, and the tool
+ * result of one of them must report success. The model's closing
+ * `DELIVERED` / `FAILED <reason>` line is used for the failure reason and as
+ * a tie-breaker when the tool result is not conclusive. Only a `FAILED` line
+ * is quoted in `detail`: any other model output could repeat the message
+ * body. `ambiguous` marks outcomes where the message may have been sent.
+ */
+export function parseRelayOutput(
+  stdout: string,
+  expected: { to: string; message?: string },
+): RelayVerdict {
+  const verdict = (
+    delivered: boolean,
+    detail: string,
+    ambiguous: boolean,
+  ): RelayVerdict => ({ delivered, detail, ambiguous });
+  const events = parseEvents(stdout);
+  if (!events) return verdict(false, 'relay output was not JSON', true);
+
+  const calls: { id: string; to: unknown; message: unknown }[] = [];
+  const results = new Map<string, Json>();
+  let summary: string | null = null;
+  for (const event of events) {
+    if (event.type === 'assistant') {
+      for (const block of blocksOf(event)) {
+        if (block.type !== 'tool_use' || block.name !== 'SendMessage') continue;
+        const input = isObject(block.input) ? block.input : {};
+        calls.push({
+          id: typeof block.id === 'string' ? block.id : '',
+          to: input.to,
+          message: input.message,
+        });
+      }
+    } else if (event.type === 'user') {
+      for (const block of blocksOf(event)) {
+        if (
+          block.type === 'tool_result' &&
+          typeof block.tool_use_id === 'string'
+        ) {
+          results.set(block.tool_use_id, block);
+        }
+      }
+    } else if (event.type === 'result' && typeof event.result === 'string') {
+      summary = event.result.trim();
+    }
+  }
+  const saidFailed = summary?.startsWith('FAILED') ?? false;
+  const saidDelivered = summary?.startsWith('DELIVERED') ?? false;
+
+  if (calls.length === 0) {
+    if (summary === null)
+      return verdict(false, 'relay output had no result', true);
+    if (saidFailed) return verdict(false, clip(summary), false);
+    // No tool call is visible, so the model's word is all there is; it is not
+    // trusted either way and the transcript decides.
+    return verdict(false, 'the relay did not confirm delivery', true);
+  }
+  if (calls.some((call) => call.to !== expected.to)) {
+    return verdict(
+      false,
+      'the relay addressed a session other than the attached one; check Claude Desktop',
+      true,
+    );
+  }
+  const outcomes = calls.map((call) => sendOutcome(results.get(call.id)));
+  const notes: string[] = [];
+  if (calls.length > 1) {
+    notes.push(`the relay called SendMessage ${calls.length} times`);
+  }
+  if (
+    expected.message !== undefined &&
+    calls.some(
+      (call) =>
+        typeof call.message !== 'string' ||
+        call.message.trim() !== expected.message?.trim(),
+    )
+  ) {
+    notes.push('the relay changed the note text');
+  }
+  const delivered = (): RelayVerdict =>
+    verdict(
+      true,
+      notes.length > 0 ? `DELIVERED (${notes.join('; ')})` : 'DELIVERED',
+      false,
+    );
+  if (outcomes.includes('sent')) return delivered();
+  if (outcomes.every((outcome) => outcome === 'rejected')) {
+    return verdict(
+      false,
+      saidFailed && summary !== null
+        ? clip(summary)
+        : 'FAILED SendMessage returned an error',
+      false,
+    );
+  }
+  // A call went out and its result is missing or unreadable.
+  if (saidDelivered && !outcomes.includes('missing')) return delivered();
+  return verdict(
+    false,
+    saidFailed && summary !== null
+      ? clip(summary)
+      : 'the relay did not confirm delivery',
+    true,
+  );
+}
+
+/**
+ * Default `SpawnFn`: `child_process.spawn` without a shell. Kills the child
+ * with SIGKILL on timeout or abort, caps captured output at 1 MB per stream
+ * and reports a process that never started through `spawnError`.
+ */
+export const spawnProcess: SpawnFn = (command, args, options) =>
   new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     let timedOut = false;
     let aborted = false;
     let settled = false;
+    let started = false;
+    let spawnError: string | undefined;
     let grace: NodeJS.Timeout | undefined;
     const { signal } = options;
     const finish = (code: number | null) => {
@@ -269,7 +422,14 @@ const defaultSpawn: SpawnFn = (command, args, options) =>
       clearTimeout(timer);
       clearTimeout(grace);
       signal?.removeEventListener('abort', onAbort);
-      resolve({ code, stdout, stderr, timedOut, aborted });
+      resolve({
+        code,
+        stdout: stdout.slice(0, MAX_OUTPUT_BYTES),
+        stderr: stderr.slice(0, MAX_OUTPUT_BYTES),
+        timedOut,
+        aborted,
+        ...(spawnError === undefined ? {} : { spawnError }),
+      });
     };
     if (signal?.aborted) {
       resolve({ code: null, stdout, stderr, timedOut, aborted: true });
@@ -307,7 +467,11 @@ const defaultSpawn: SpawnFn = (command, args, options) =>
     child.stderr.on('data', (chunk: string) => {
       if (stderr.length < MAX_OUTPUT_BYTES) stderr += chunk;
     });
-    child.on('error', (error) => {
+    child.once('spawn', () => {
+      started = true;
+    });
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      if (!started) spawnError = error.code ?? 'spawn failed';
       stderr += error.message;
       finish(null);
     });
@@ -324,7 +488,12 @@ const defaultSpawn: SpawnFn = (command, args, options) =>
   });
 
 async function defaultOpenUrl(url: string): Promise<void> {
-  const outcome = await defaultSpawn('open', [url], {
+  // `claude://` links are handled by the Claude desktop app; only the macOS
+  // opener is wired up.
+  if (process.platform !== 'darwin') {
+    throw new Error('waking a session is only supported on macOS');
+  }
+  const outcome = await spawnProcess('open', [url], {
     stdin: '',
     cwd: process.cwd(),
     timeoutMs: 15_000,
@@ -342,29 +511,39 @@ export async function relayOnce(
   request: RelayRequest,
   deps: RelayDeps = {},
 ): Promise<RelayResult> {
-  const spawn = deps.spawn ?? defaultSpawn;
+  const spawn = deps.spawn ?? spawnProcess;
   const now = deps.now ?? Date.now;
   const startedAt = now();
   const done = (
     delivered: boolean,
     detail: string,
     to: string,
-    ambiguous = false,
+    flags: { ambiguous?: boolean; notStarted?: boolean } = {},
   ): RelayResult => ({
     delivered,
     to,
     detail,
     woke: false,
-    ambiguous,
+    ambiguous: flags.ambiguous ?? false,
+    ...(flags.notStarted ? { notStarted: true } : {}),
     durationMs: now() - startedAt,
   });
+  let to = '';
+  const notStarted = (reason: string): RelayResult =>
+    done(
+      false,
+      `could not start the Claude CLI "${request.claudeBin}" (${clip(reason)}). ` +
+        'Install Claude Code, or set HUABU_BRIDGE_CLAUDE to the path of the claude executable.',
+      to,
+      { notStarted: true },
+    );
   let prompt: string;
   try {
     prompt = buildRelayPrompt(request.socketPath, request.message);
   } catch (error) {
     return done(false, (error as Error).message, '');
   }
-  const to = `uds:${request.socketPath}`;
+  to = `uds:${request.socketPath}`;
   let outcome: SpawnOutcome;
   try {
     outcome = await spawn(request.claudeBin, buildRelayArgs(request), {
@@ -374,30 +553,41 @@ export async function relayOnce(
       signal: request.signal,
     });
   } catch (error) {
-    return done(false, `relay spawn failed: ${(error as Error).message}`, to);
+    return notStarted((error as Error).message);
+  }
+  if (outcome.spawnError !== undefined) {
+    return notStarted(outcome.spawnError);
   }
   if (outcome.aborted) {
-    return done(false, 'relay cancelled', to, true);
+    return done(false, 'relay cancelled', to, { ambiguous: true });
+  }
+  // The process ran, so whatever it printed before it stopped still counts: a
+  // send that the stream shows as successful is delivered even when the
+  // process then timed out or failed (for example on the model's next call).
+  const parsed = parseRelayOutput(outcome.stdout, {
+    to,
+    message: sanitizeRelayText(request.message),
+  });
+  if (parsed.delivered) {
+    return done(true, parsed.detail, to);
   }
   if (outcome.timedOut) {
-    return done(
-      false,
-      `relay timed out after ${request.timeoutMs}ms`,
-      to,
-      true,
-    );
+    return done(false, `relay timed out after ${request.timeoutMs}ms`, to, {
+      ambiguous: true,
+    });
   }
   if (outcome.code !== 0) {
+    // A process that started may have sent the message before it failed.
     // stderr of the claude CLI never carries the relayed text.
     const tail = clip(outcome.stderr.slice(-DETAIL_LIMIT));
     return done(
       false,
       `relay exited with code ${String(outcome.code)}${tail ? `: ${tail}` : ''}`,
       to,
+      { ambiguous: true },
     );
   }
-  const parsed = parseRelayOutput(outcome.stdout);
-  return done(parsed.delivered, parsed.detail, to, parsed.ambiguous);
+  return done(false, parsed.detail, to, { ambiguous: parsed.ambiguous });
 }
 
 export interface RelayWithWakeRequest extends Omit<RelayRequest, 'socketPath'> {
@@ -409,8 +599,9 @@ export interface RelayWithWakeRequest extends Omit<RelayRequest, 'socketPath'> {
   wakeWaitMs: number;
   /**
    * True when the message already reached the session (its transcript shows
-   * it). Checked after an attempt that did not confirm delivery, so a message
-   * that got through is never sent twice.
+   * it). Checked after an attempt that did not confirm delivery and again
+   * right before a retry, so a message that got through is never sent twice.
+   * It must keep judging the first attempt even after `resolve` ran again.
    */
   confirmDelivered?: () => Promise<boolean>;
 }
@@ -419,10 +610,13 @@ type Attempt = RelayResult & { session: LiveSession | null };
 
 /**
  * Resolves the live session and relays. When no live process exists or the
- * delivery definitely failed, and `hostSessionId` is known, opens
- * `claude://claude.ai/epitaxy/<hostSessionId>`, waits `wakeWaitMs`, resolves
- * again and retries once. An attempt that may have sent the message (timeout,
- * unexpected relay output) is never retried: `confirmDelivered` decides.
+ * delivery definitely failed (the SendMessage call was rejected or never
+ * made), and `hostSessionId` is known, opens
+ * `claude://claude.ai/epitaxy/<hostSessionId>`, waits `wakeWaitMs`, asks
+ * `confirmDelivered` once more, then resolves again and retries once. An
+ * attempt that may have sent the message (timeout, non-zero exit, unexpected
+ * relay output) is never retried: `confirmDelivered` decides. A relay process
+ * that could not be started is neither retried nor followed by a wake.
  * `session` is the session finally targeted.
  */
 export async function relayWithWake(
@@ -478,6 +672,7 @@ export async function relayWithWake(
   if (
     first.delivered ||
     first.ambiguous ||
+    first.notStarted ||
     base.signal?.aborted ||
     !hostSessionId ||
     !WAKE_ID_PATTERN.test(hostSessionId)
@@ -497,5 +692,9 @@ export async function relayWithWake(
   }
   await sleep(wakeWaitMs);
   if (base.signal?.aborted) return finish(first, true);
+  // The first note may have landed while the session woke up: look again
+  // before sending a second one.
+  const settled = await confirm(first);
+  if (settled.delivered) return finish(settled, true);
   return finish(await confirm(await attempt()), true);
 }

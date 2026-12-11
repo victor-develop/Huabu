@@ -11,10 +11,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^0.22.1",
     "commander": "^13.0.0"
   },
   "devDependencies": {
+    "@agentclientprotocol/sdk": "^0.22.1",
     "@types/node": "^24.13.3",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",

@@ -24,7 +24,7 @@ import {
   toolResultLine,
   toolUseBlock,
 } from './fixtures.js';
-import { binding, tempBridgeHome } from './helpers.js';
+import { binding, relayStream, tempBridgeHome } from './helpers.js';
 import { flattenPrompt, runAcpServer } from '../src/acp/server.js';
 import { readBridgeEnv } from '../src/env.js';
 import { writeThread } from '../src/registry.js';
@@ -138,12 +138,12 @@ function start(
   };
 }
 
-const delivered = {
-  code: 0,
-  stdout: JSON.stringify({ result: 'DELIVERED' }),
-  stderr: '',
-  timedOut: false,
-};
+const delivered = { code: 0, stdout: '', stderr: '', timedOut: false };
+
+/** Outcome of a relay run that sent the note on `stdin` successfully. */
+function sent(stdin: string) {
+  return { ...delivered, stdout: relayStream(stdin) };
+}
 
 /** Extracts the relayed note from the relay prompt on stdin. */
 function noteOf(stdin: string): string {
@@ -302,7 +302,7 @@ describe('session/prompt', () => {
         toolResultLine(`toolu_${turnId}`, 'file body'),
         assistantLine(textBlock('Here is the answer.'), 'end_turn'),
       );
-      return delivered;
+      return sent(options.stdin);
     };
     const acp = start({ HUABU_THREAD_ID: 'thread-1' }, spawn);
     await acp.request('initialize', { protocolVersion: 1 });
@@ -387,7 +387,7 @@ describe('session/prompt', () => {
         peerUserLine(noteOf(options.stdin)),
         assistantLine(textBlock('ok'), 'end_turn'),
       );
-      return delivered;
+      return sent(options.stdin);
     };
     const acp = start({ HUABU_THREAD_ID: 'thread-1' }, spawn);
     const preamble = `Use $HUABU_RFS_URL with $HUABU_RFS_TOKEN.\n${'rules '.repeat(200)}`;
@@ -416,7 +416,7 @@ describe('session/prompt', () => {
         peerUserLine(noteOf(options.stdin)),
         assistantLine(textBlock('awake'), 'end_turn'),
       );
-      return delivered;
+      return sent(options.stdin);
     };
     const acp = start({ HUABU_THREAD_ID: 'thread-1' }, spawn, {
       openUrl: async (url) => {
@@ -452,10 +452,16 @@ describe('session/prompt', () => {
 
   it('reports a failed delivery and an empty prompt', async () => {
     await bindThread();
-    const acp = start({ HUABU_THREAD_ID: 'thread-1' }, async () => ({
-      ...delivered,
-      stdout: JSON.stringify({ result: 'FAILED peer rejected' }),
-    }));
+    const acp = start(
+      { HUABU_THREAD_ID: 'thread-1' },
+      async (_command, _args, options) => ({
+        ...delivered,
+        stdout: relayStream(options.stdin, {
+          summary: 'FAILED peer rejected',
+          reply: '{"success":false}',
+        }),
+      }),
+    );
     const failed = await acp.request('session/prompt', {
       sessionId: SESSION,
       prompt: [{ type: 'text', text: 'hello' }],
@@ -482,7 +488,7 @@ describe('session/prompt', () => {
         assistantLine(textBlock('Really done.'), 'end_turn'),
         stopHookLine(),
       );
-      return delivered;
+      return sent(options.stdin);
     };
     const acp = start({ HUABU_THREAD_ID: 'thread-1' }, spawn);
     const response = await acp.request('session/prompt', {
@@ -517,7 +523,13 @@ describe('session/prompt', () => {
         assistantLine(textBlock('Answer.'), 'end_turn'),
         stopHookLine(),
       );
-      return { ...delivered, stdout: JSON.stringify({ result: 'Sent it!' }) };
+      return {
+        ...delivered,
+        stdout: relayStream(options.stdin, {
+          summary: 'Sent it!',
+          call: false,
+        }),
+      };
     };
     const acp = start({ HUABU_THREAD_ID: 'thread-1' }, spawn);
     const response = await acp.request('session/prompt', {
@@ -556,11 +568,68 @@ describe('session/prompt', () => {
     await acp.close();
   });
 
+  it('does not wake or retry when the claude executable cannot be started', async () => {
+    await bindThread();
+    const opened: string[] = [];
+    let spawns = 0;
+    const acp = start(
+      { HUABU_THREAD_ID: 'thread-1' },
+      async () => {
+        spawns += 1;
+        return { ...delivered, code: null, spawnError: 'ENOENT' };
+      },
+      { openUrl: async (url) => void opened.push(url) },
+    );
+    const response = await acp.request('session/prompt', {
+      sessionId: SESSION,
+      prompt: [{ type: 'text', text: 'hello' }],
+    });
+    expect(response.error?.message).toContain('HUABU_BRIDGE_CLAUDE');
+    expect(response.error?.message).toContain('claude-stub');
+    expect(spawns).toBe(1);
+    expect(opened).toEqual([]);
+    await acp.close();
+  });
+
+  it('finds a first note that landed during the wake instead of sending a second', async () => {
+    await bindThread();
+    let spawns = 0;
+    let note = '';
+    const spawn: SpawnFn = async (_command, _args, options) => {
+      spawns += 1;
+      note = noteOf(options.stdin);
+      return {
+        ...delivered,
+        stdout: relayStream(options.stdin, {
+          summary: 'FAILED busy',
+          reply: '{"success":false}',
+        }),
+      };
+    };
+    const acp = start({ HUABU_THREAD_ID: 'thread-1' }, spawn, {
+      // The session reports a failure but writes the note while it wakes up.
+      openUrl: async () =>
+        appendLines(
+          claude.transcriptPath,
+          peerUserLine(note),
+          assistantLine(textBlock('Got it.'), 'end_turn'),
+          stopHookLine(),
+        ),
+    });
+    const response = await acp.request('session/prompt', {
+      sessionId: SESSION,
+      prompt: [{ type: 'text', text: 'hello' }],
+    });
+    expect(response.result).toEqual({ stopReason: 'end_turn' });
+    expect(spawns).toBe(1);
+    await acp.close();
+  });
+
   it('explains a likely permission-mode hold when no anchor appears', async () => {
     await bindThread();
     const acp = start(
       { HUABU_THREAD_ID: 'thread-1', HUABU_BRIDGE_ANCHOR_TIMEOUT: '0.05' },
-      async () => delivered,
+      async (_command, _args, options) => sent(options.stdin),
     );
     const response = await acp.request('session/prompt', {
       sessionId: SESSION,
@@ -579,7 +648,7 @@ describe('session/prompt', () => {
         peerUserLine(noteOf(options.stdin)),
         assistantLine(textBlock('still going'), 'tool_use'),
       );
-      return delivered;
+      return sent(options.stdin);
     };
     const acp = start(
       { HUABU_THREAD_ID: 'thread-1', HUABU_BRIDGE_TURN_TIMEOUT: '0.1' },
@@ -603,7 +672,7 @@ describe('session/prompt', () => {
         peerUserLine(noteOf(options.stdin)),
         assistantLine(textBlock('working on it'), 'tool_use'),
       );
-      return delivered;
+      return sent(options.stdin);
     };
     const acp = start({ HUABU_THREAD_ID: 'thread-1' }, spawn);
     const pending = acp.request('session/prompt', {

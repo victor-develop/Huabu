@@ -1,17 +1,20 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildLaunchCommand,
   buildShimLaunchCommand,
+  defaultServerLauncher,
   PROFILE_ALIAS,
   runAttach,
+  serverEnv,
 } from '../../src/commands/attach.js';
+import { ensureBridgeDirs } from '../../src/paths.js';
 import { listThreads, readThread, writeThread } from '../../src/registry.js';
 import {
   capture,
@@ -455,6 +458,14 @@ describe('runAttach', () => {
     );
   });
 
+  it('creates no Space when the server refuses the connection token', async () => {
+    const server = fakeHuabu({ credentialsStatus: 403 });
+    expect(await runAttach({}, context(server))).not.toBe(0);
+    expect(server.calls('POST', '/api/canvas')).toHaveLength(0);
+    expect(server.state.canvases).toEqual([]);
+    expect(await listThreads(paths)).toEqual([]);
+  });
+
   it('fails when the local device never connects or the Space is unknown', async () => {
     const offline = fakeHuabu({ devices: ['device-remote'] });
     expect(
@@ -468,5 +479,66 @@ describe('runAttach', () => {
     expect(await runAttach({ origin: 'ftp://x' }, context(fakeHuabu()))).toBe(
       1,
     );
+  });
+});
+
+describe('defaultServerLauncher', () => {
+  it('strips the calling session identity from the server environment', () => {
+    const env = serverEnv(
+      {
+        PATH: '/usr/bin',
+        SERVER_PORT: '1',
+        CLAUDE_CODE_SESSION_ID: CLI,
+        CLAUDE_CODE_HOST_SESSION_ID: HOST,
+        CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/cc-socks/1.sock',
+        CLAUDE_CODE_ENTRYPOINT: 'claude-desktop',
+        CLAUDE_PID: '1',
+        CLAUDECODE: '1',
+      },
+      3001,
+    );
+    expect(env).toEqual({ PATH: '/usr/bin', SERVER_PORT: '3001' });
+  });
+
+  it('reports missing build artifacts of a checkout', () => {
+    const launcher = defaultServerLauncher(paths, { root: paths.home });
+    expect(launcher.artifactsPresent()).toBe(false);
+  });
+
+  it('starts the script detached with the port, without the session identity', async () => {
+    await ensureBridgeDirs(paths);
+    const script = join(paths.home, 'fake-server.mjs');
+    const seen = join(paths.home, 'seen.json');
+    await writeFile(
+      script,
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "console.log('fake server up');",
+        `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({`,
+        '  port: process.env.SERVER_PORT,',
+        '  session: process.env.CLAUDE_CODE_SESSION_ID ?? null,',
+        '  kept: process.env.HUABU_TEST_KEPT ?? null,',
+        '}));',
+      ].join('\n'),
+    );
+    const launcher = defaultServerLauncher(paths, {
+      root: paths.home,
+      startScript: script,
+      env: {
+        ...process.env,
+        CLAUDE_CODE_SESSION_ID: CLI,
+        HUABU_TEST_KEPT: 'yes',
+      },
+    });
+    const handle = await launcher.start(4567);
+    await vi.waitFor(() => expect(handle?.exited()).toBe(true), {
+      timeout: 10_000,
+    });
+    expect(JSON.parse(await readFile(seen, 'utf8'))).toEqual({
+      port: '4567',
+      session: null,
+      kept: 'yes',
+    });
+    expect(await readFile(paths.serverLog, 'utf8')).toContain('fake server up');
   });
 });

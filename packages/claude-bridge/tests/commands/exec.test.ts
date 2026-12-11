@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { runExec, runRfs } from '../../src/commands/exec.js';
+import { runChild, runExec, runRfs } from '../../src/commands/exec.js';
 import { writeThread } from '../../src/registry.js';
 import {
   capture,
@@ -194,5 +194,48 @@ describe('runRfs', () => {
     );
     expect(code).toBe(1);
     expect(io.err.join('')).toContain('pnpm build:client-runtime');
+  });
+});
+
+describe('runChild', () => {
+  const node = process.execPath;
+  const options = { env: { ...process.env }, cwd: process.cwd() };
+
+  it('passes the environment and resolves with the exit code', async () => {
+    const code = await runChild(
+      node,
+      ['-e', "process.exit(process.env.HUABU_TEST_FLAG === 'on' ? 7 : 1)"],
+      { ...options, env: { ...process.env, HUABU_TEST_FLAG: 'on' } },
+    );
+    expect(code).toBe(7);
+  });
+
+  it('maps a signal to a shell-style exit code', async () => {
+    expect(
+      await runChild(
+        node,
+        [
+          '-e',
+          "process.kill(process.pid, 'SIGTERM'); setInterval(() => {}, 1000);",
+        ],
+        options,
+      ),
+    ).toBe(143);
+    expect(
+      await runChild(
+        node,
+        [
+          '-e',
+          "process.kill(process.pid, 'SIGINT'); setInterval(() => {}, 1000);",
+        ],
+        options,
+      ),
+    ).toBe(130);
+  });
+
+  it('rejects with exit code 127 for a missing command', async () => {
+    await expect(
+      runChild('/nonexistent/huabu-claude-bridge-test/tool', [], options),
+    ).rejects.toMatchObject({ exitCode: 127 });
   });
 });

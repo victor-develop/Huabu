@@ -36,3 +36,71 @@ export function binding(overrides: Partial<ThreadBinding> = {}): ThreadBinding {
     ...overrides,
   };
 }
+
+export interface RelayStreamOptions {
+  /** Final `result` text of the relay model. Defaults to `DELIVERED`. */
+  summary?: string;
+  /** `to` of the SendMessage call; defaults to the one the prompt asks for. */
+  to?: string;
+  /** Tool result text; null leaves the tool result out. */
+  reply?: string | null;
+  isError?: boolean;
+  /** False when the relay model never calls SendMessage. */
+  call?: boolean;
+}
+
+/**
+ * `claude -p --output-format stream-json` output of a relay run for the given
+ * stdin prompt: init, one SendMessage call, its tool result and the result.
+ */
+export function relayStream(
+  stdin: string,
+  options: RelayStreamOptions = {},
+): string {
+  const to = options.to ?? /"(uds:[^"]+)"/.exec(stdin)?.[1] ?? '';
+  const message = /<relay>\n([\s\S]*)\n<\/relay>/.exec(stdin)?.[1] ?? '';
+  const reply =
+    options.reply === undefined ? '{"success":true}' : options.reply;
+  const events: unknown[] = [{ type: 'system', subtype: 'init' }];
+  if (options.call !== false) {
+    events.push({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_relay',
+            name: 'SendMessage',
+            input: { to, message },
+          },
+        ],
+      },
+    });
+    if (reply !== null) {
+      events.push({
+        type: 'user',
+        parent_tool_use_id: null,
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'toolu_relay',
+              content: [{ type: 'text', text: reply }],
+              ...(options.isError ? { is_error: true } : {}),
+            },
+          ],
+        },
+      });
+    }
+  }
+  events.push({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: options.summary ?? 'DELIVERED',
+  });
+  return `${events.map((event) => JSON.stringify(event)).join('\n')}\n`;
+}

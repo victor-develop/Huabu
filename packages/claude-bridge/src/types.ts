@@ -53,6 +53,8 @@ export interface RelayResult {
   woke: boolean;
   /** True when the relay may have sent the message without confirming it. */
   ambiguous?: boolean;
+  /** True when the relay process could not be started at all. */
+  notStarted?: boolean;
   durationMs: number;
 }
 

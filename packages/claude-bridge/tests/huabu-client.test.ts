@@ -70,7 +70,7 @@ describe('createHuabuClient', () => {
     expect(directory.connectedDevices).toEqual([
       { agentletId: LOCAL_DEVICE, displayName: LOCAL_DEVICE },
     ]);
-    expect(await client.listProfiles()).toHaveLength(1);
+    expect(directory.profiles).toHaveLength(1);
   });
 
   it('creates and finds Spaces', async () => {
@@ -78,8 +78,7 @@ describe('createHuabuClient', () => {
     const client = createHuabuClient({ origin: ORIGIN, fetch: server.fetch });
     const space = await client.createSpace('Claude · demo');
     expect(space.title).toBe('Claude · demo');
-    expect(await client.getSpace(space.canvasId)).toEqual(space);
-    expect(await client.getSpace('missing')).toBeNull();
+    expect(await client.listSpaces()).toEqual([space]);
   });
 
   it('creates a create-only Agent Node with the bearer token', async () => {

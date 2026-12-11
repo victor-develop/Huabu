@@ -48,7 +48,12 @@ export interface ExecContext extends CommandContext {
 
 const SIGNAL_EXIT_BASE = 128;
 
-const defaultRun: RunFn = (command, args, options) =>
+/**
+ * Default `RunFn`: spawns without a shell with inherited stdio. A missing
+ * command rejects with exit code 127; a child killed by a signal resolves
+ * with 130 (SIGINT) or 143 (any other signal).
+ */
+export const runChild: RunFn = (command, args, options) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
       env: options.env,
@@ -99,7 +104,7 @@ export async function runExec(
       HUABU_THREAD_ID: binding.threadId,
       HUABU_RFS_ENTRY: rfsCli,
     };
-    return await (context.run ?? defaultRun)(command, args, {
+    return await (context.run ?? runChild)(command, args, {
       env: childEnv,
       cwd,
     });

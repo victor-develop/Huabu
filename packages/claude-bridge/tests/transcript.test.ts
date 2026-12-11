@@ -133,6 +133,14 @@ describe('delivery evidence and input clipping', () => {
     expect(await transcriptHasTurn(`${file}.missing`, 0, TURN)).toBe(false);
   });
 
+  it('finds the turn behind a line longer than one poll budget', async () => {
+    const huge = toolResultLine('toolu_big', 'x'.repeat(9 * 1024 * 1024));
+    await writeFile(file, jsonl(huge, peerUserLine(NOTE)));
+    expect(await transcriptHasTurn(file, 0, TURN)).toBe(true);
+    await writeFile(file, jsonl(huge));
+    expect(await transcriptHasTurn(file, 0, TURN)).toBe(false);
+  });
+
   it('bounds long strings, long arrays and deep nesting', () => {
     const clipped = clipRawInput({
       file_path: '/x',
@@ -443,6 +451,31 @@ describe('followTurn', () => {
       { type: 'text', text: 'Full.' },
       { type: 'turn_end', stopReason: 'max_tokens' },
     ]);
+  });
+
+  it('ends the turn when a meta line follows the last answer and nothing else does', async () => {
+    await writeFile(
+      file,
+      jsonl(peerUserLine(NOTE), assistantLine(textBlock('Done.'), 'end_turn')),
+    );
+    let time = 0;
+    let sleeps = 0;
+    const events = await collect({
+      ...harness().options({ endSettleMs: 3000 }),
+      now: () => time,
+      sleep: async (ms) => {
+        time += ms;
+        // One poll into the settle window a meta line shows up, then silence.
+        if (sleeps++ === 0) await appendLines(file, stopHookFeedbackLine());
+      },
+    });
+    expect(events).toEqual([
+      { type: 'anchor', via: 'user' },
+      { type: 'text', text: 'Done.' },
+      { type: 'turn_end', stopReason: 'end_turn' },
+    ]);
+    // Six settle periods after the meta line, far from the turn timeout.
+    expect(time).toBe(1000 + 6 * 3000);
   });
 
   it('confirms the end after silence or when the next turn starts', async () => {

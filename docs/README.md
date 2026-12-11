@@ -47,14 +47,13 @@ docs/
 
 Connected-device browsing and the bundled ACP proxy are documented in [device-files.md](./architecture/device-files.md).
 
-Attaching a Space chat to a live Claude desktop session is documented in [claude-session-bridge.md](./architecture/claude-session-bridge.md).
-
 | Doc                                                                             | What it covers                                                                                           |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [agent-architecture.md](./architecture/agent-architecture.md)                   | Server-side agent runtime, tools, skills, SSE protocol.                                                  |
 | [agent-context.md](./architecture/agent-context.md)                             | How canvas state gets shaped into `AgentChatContext` and reaches the model.                              |
 | [agent-reachback.md](./architecture/agent-reachback.md)                         | Huabu Reachback Tool (HRT) — how external agents read/write the Space out-of-band.                       |
 | [agent-profiles.md](./architecture/agent-profiles.md)                           | Generic persisted Profiles, agentlet-local harness discovery, Settings and retired Team data.            |
+| [claude-session-bridge.md](./architecture/claude-session-bridge.md)             | Attaching a Space chat to a live Claude desktop session through an ACP relay bridge.                     |
 | [space-kits.md](./architecture/space-kits.md)                                   | Source-distributed installation Skills, portable assets and existing-RFS Space initialization.           |
 | [api-design.md](./architecture/api-design.md)                                   | **Authoritative** rules for every HTTP / SSE endpoint, zod-first wire contracts.                         |
 | [canvas-command-architecture.md](./architecture/canvas-command-architecture.md) | `CanvasUiIntent` / `CanvasCommand` / `CanvasExecution` three-layer model.                                |
