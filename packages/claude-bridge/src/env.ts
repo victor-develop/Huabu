@@ -4,9 +4,9 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { PERMISSION_MODES } from './types.js';
+import { PERMISSION_MODES, WAKE_MODES } from './types.js';
 
-import type { BridgeEnv, LogLevel, PermissionMode } from './types.js';
+import type { BridgeEnv, LogLevel, PermissionMode, WakeMode } from './types.js';
 
 export const DEFAULT_ORIGIN = 'http://127.0.0.1:3001';
 
@@ -38,6 +38,12 @@ export function normalizeOrigin(value: string): string {
 }
 
 /** Resolves every environment-driven setting once; never throws on bad values. */
+function wakeMode(value: string | null | undefined): WakeMode {
+  const mode = value?.toLowerCase();
+  if (mode === '0' || mode === 'false') return 'off';
+  return WAKE_MODES.find((known) => known === mode) ?? 'background';
+}
+
 export function readBridgeEnv(env: NodeJS.ProcessEnv = process.env): BridgeEnv {
   const mode = text(env.HUABU_BRIDGE_PERMISSION_MODE);
   const level = text(env.HUABU_BRIDGE_LOG_LEVEL) as LogLevel | null;
@@ -66,6 +72,7 @@ export function readBridgeEnv(env: NodeJS.ProcessEnv = process.env): BridgeEnv {
     relayTimeoutMs: seconds(env.HUABU_BRIDGE_RELAY_TIMEOUT, 120),
     anchorTimeoutMs: seconds(env.HUABU_BRIDGE_ANCHOR_TIMEOUT, 90),
     turnTimeoutMs: seconds(env.HUABU_BRIDGE_TURN_TIMEOUT, 3600),
+    wake: wakeMode(text(env.HUABU_BRIDGE_WAKE)),
     wakeWaitMs: seconds(env.HUABU_BRIDGE_WAKE_WAIT, 10),
     endSettleMs: seconds(env.HUABU_BRIDGE_END_SETTLE, 10),
     logLevel: level && LOG_LEVELS.includes(level) ? level : 'info',

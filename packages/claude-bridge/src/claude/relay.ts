@@ -5,7 +5,12 @@ import { spawn as spawnChild } from 'node:child_process';
 
 import { isSafeSocketPath } from '../paths.js';
 
-import type { LiveSession, PermissionMode, RelayResult } from '../types.js';
+import type {
+  LiveSession,
+  PermissionMode,
+  RelayResult,
+  WakeMode,
+} from '../types.js';
 
 /** Result of one finished child process. */
 export interface SpawnOutcome {
@@ -41,8 +46,11 @@ export type SpawnFn = (
 export interface RelayDeps {
   /** Defaults to a `node:child_process.spawn` implementation. */
   spawn?: SpawnFn;
-  /** Opens a URL with the OS handler; defaults to macOS `open <url>` (other platforms: throws). */
-  openUrl?: (url: string) => Promise<void>;
+  /**
+   * Opens a URL with the OS handler; defaults to macOS `open` (`open -g` when
+   * `background`, so the app is not brought to the front). Other platforms: throws.
+   */
+  openUrl?: (url: string, options: { background: boolean }) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -487,13 +495,17 @@ export const spawnProcess: SpawnFn = (command, args, options) =>
     child.stdin.end(options.stdin);
   });
 
-async function defaultOpenUrl(url: string): Promise<void> {
+async function defaultOpenUrl(
+  url: string,
+  options: { background: boolean },
+): Promise<void> {
   // `claude://` links are handled by the Claude desktop app; only the macOS
   // opener is wired up.
   if (process.platform !== 'darwin') {
     throw new Error('waking a session is only supported on macOS');
   }
-  const outcome = await spawnProcess('open', [url], {
+  const args = options.background ? ['-g', url] : [url];
+  const outcome = await spawnProcess('open', args, {
     stdin: '',
     cwd: process.cwd(),
     timeoutMs: 15_000,
@@ -597,6 +609,8 @@ export interface RelayWithWakeRequest extends Omit<RelayRequest, 'socketPath'> {
   resolve: () => Promise<LiveSession | null>;
   /** Wait after opening the wake link (`BridgeEnv.wakeWaitMs`). */
   wakeWaitMs: number;
+  /** `BridgeEnv.wake`; defaults to `background`. */
+  wake?: WakeMode;
   /**
    * True when the message already reached the session (its transcript shows
    * it). Checked after an attempt that did not confirm delivery and again
@@ -627,8 +641,14 @@ export async function relayWithWake(
   const sleep = deps.sleep ?? defaultSleep;
   const now = deps.now ?? Date.now;
   const startedAt = now();
-  const { hostSessionId, resolve, wakeWaitMs, confirmDelivered, ...base } =
-    request;
+  const {
+    hostSessionId,
+    resolve,
+    wakeWaitMs,
+    wake = 'background',
+    confirmDelivered,
+    ...base
+  } = request;
   const finish = (result: Attempt, woke: boolean): Attempt => ({
     ...result,
     woke,
@@ -678,9 +698,20 @@ export async function relayWithWake(
     !WAKE_ID_PATTERN.test(hostSessionId)
   )
     return finish(first, false);
+  if (wake === 'off') {
+    return finish(
+      {
+        ...first,
+        detail: `${first.detail}; waking is off (HUABU_BRIDGE_WAKE), open the session in the Claude app and send again`,
+      },
+      false,
+    );
+  }
 
   try {
-    await openUrl(`claude://claude.ai/epitaxy/${hostSessionId}`);
+    await openUrl(`claude://claude.ai/epitaxy/${hostSessionId}`, {
+      background: wake === 'background',
+    });
   } catch (error) {
     return finish(
       {

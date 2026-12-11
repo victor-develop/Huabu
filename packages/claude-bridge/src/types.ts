@@ -103,6 +103,14 @@ export type TranscriptEvent =
     };
 
 /** Environment-derived settings, see `readBridgeEnv`. */
+/**
+ * How a suspended desktop session is woken: `background` opens its link
+ * without bringing the app to the front, `foreground` focuses it, `off` never
+ * opens it.
+ */
+export const WAKE_MODES = ['background', 'foreground', 'off'] as const;
+export type WakeMode = (typeof WAKE_MODES)[number];
+
 export interface BridgeEnv {
   /** Bridge home (`HUABU_CLAUDE_BRIDGE_HOME`, default `~/.huabu/claude-bridge`). */
   home: string;
@@ -130,6 +138,8 @@ export interface BridgeEnv {
   anchorTimeoutMs: number;
   /** `HUABU_BRIDGE_TURN_TIMEOUT` seconds, default 3600. */
   turnTimeoutMs: number;
+  /** `HUABU_BRIDGE_WAKE`, default `background`. */
+  wake: WakeMode;
   /** `HUABU_BRIDGE_WAKE_WAIT` seconds, default 10. */
   wakeWaitMs: number;
   /** `HUABU_BRIDGE_END_SETTLE` seconds, default 10. */

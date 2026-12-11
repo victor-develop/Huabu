@@ -106,6 +106,7 @@ describe('readBridgeEnv', () => {
       anchorTimeoutMs: 90_000,
       endSettleMs: 10_000,
       turnTimeoutMs: 3_600_000,
+      wake: 'background',
       wakeWaitMs: 10_000,
       logLevel: 'info',
     });

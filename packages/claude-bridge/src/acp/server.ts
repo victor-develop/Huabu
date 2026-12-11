@@ -401,6 +401,7 @@ export async function runAcpServer(
         timeoutMs: env.relayTimeoutMs,
         cwd: paths.workspaceDir,
         wakeWaitMs: env.wakeWaitMs,
+        wake: env.wake,
         signal: abort.signal,
         confirmDelivered: async () =>
           transcriptPath !== null &&

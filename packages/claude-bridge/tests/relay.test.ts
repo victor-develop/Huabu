@@ -431,6 +431,30 @@ describe('relayWithWake', () => {
     expect(result.session).toBe(live);
   });
 
+  it('wakes in the background by default and never when waking is off', async () => {
+    const opened: { url: string; background: boolean }[] = [];
+    const deps = {
+      spawn: recorder(ok('DELIVERED')).spawn,
+      openUrl: async (url: string, options: { background: boolean }) =>
+        void opened.push({ url, ...options }),
+      sleep: async () => undefined,
+    };
+    await relayWithWake({ ...wakeRequest, resolve: async () => null }, deps);
+    await relayWithWake(
+      { ...wakeRequest, wake: 'foreground', resolve: async () => null },
+      deps,
+    );
+    expect(opened.map((entry) => entry.background)).toEqual([true, false]);
+
+    const off = await relayWithWake(
+      { ...wakeRequest, wake: 'off', resolve: async () => null },
+      deps,
+    );
+    expect(opened).toHaveLength(2);
+    expect(off).toMatchObject({ delivered: false, woke: false });
+    expect(off.detail).toContain('HUABU_BRIDGE_WAKE');
+  });
+
   it('retries once after a failed delivery and then gives up', async () => {
     const { calls, spawn } = recorder(ok('FAILED a'), ok('FAILED b'));
     const result = await relayWithWake(
